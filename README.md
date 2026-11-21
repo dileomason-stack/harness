@@ -18,6 +18,18 @@ Max 2 agents at once. Only reachable from this Mac.
 - `harness/events.py`: the translator from Claude's raw events to simple timeline items
 - `dashboard/`: the page (React + Tailwind). `node dashboard/scripts/smoke.mjs <url> <folder>` clicks through it and takes screenshots.
 
+## Chats
+
+A chat is a continuing Claude Code conversation in one project (`harness/threads.py`). Each message runs
+`claude -p --resume <conversation-id>`, so Claude remembers the whole chat. Brain notes go in with the
+first message only. Chats are saved in `threads/` (private); each reply's full log is in `runs/`.
+Status: working (replying) · waiting (your turn) · done (archived).
+
+```bash
+python3 -m harness chat HoldThisThought --model haiku   # chat in the terminal
+python3 -m harness threads                              # list chats
+```
+
 ## Terminal commands
 
 ```bash

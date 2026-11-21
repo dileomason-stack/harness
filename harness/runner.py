@@ -40,6 +40,10 @@ class RunConfig:
     max_turns: int = 10     # each turn = one think-then-use-a-tool step
     profile: str = "read"
     use_brain: bool = True
+    # Chats: continue an existing Claude Code conversation instead of starting fresh.
+    session_id: str | None = None   # which conversation (None = a new one)
+    resume: bool = False            # True = this conversation already exists, continue it
+    thread_id: str | None = None    # the dashboard chat this run belongs to
     # Safety cap on total tokens processed (every turn re-reads the conversation so far,
     # so this grows fast). The run is stopped if it goes over.
     token_budget: int = 120_000
@@ -57,14 +61,18 @@ def build_command(cfg: RunConfig, session_id: str, context: str) -> list[str]:
         "--verbose",                          # required for stream-json
         "--model", cfg.model,
         "--max-turns", str(cfg.max_turns),
-        "--session-id", session_id,           # our own ID, so the run can be resumed later
         "--tools", tools,                     # the only built-in tools it has
         "--allowedTools", tools,              # ...and they're pre-approved
         "--permission-mode", "dontAsk",       # anything else is denied, not asked about
         "--permission-prompts", "none",       # nobody is there to answer prompts
         "--strict-mcp-config",                # no connectors (Gmail etc.) unless we add them
     ]
+    if cfg.resume:
+        cmd += ["--resume", session_id]       # continue the conversation, with its memory
+    else:
+        cmd += ["--session-id", session_id]   # our own ID, so we can continue it later
     if context:
+        # Only on a conversation's first message: Claude Code keeps its instructions after that.
         cmd += ["--append-system-prompt", context]
     return cmd
 
@@ -101,8 +109,8 @@ def run_agent(cfg: RunConfig) -> Iterator[dict]:
     run_id = _new_run_id(cfg.project)
     run_dir = RUNS_DIR / run_id
     run_dir.mkdir(parents=True)
-    session_id = str(uuid.uuid4())
-    context = build_context(cfg.project.name) if cfg.use_brain else ""
+    session_id = cfg.session_id or str(uuid.uuid4())
+    context = build_context(cfg.project.name) if cfg.use_brain and not cfg.resume else ""
 
     meta = {
         "run_id": run_id,
@@ -114,6 +122,8 @@ def run_agent(cfg: RunConfig) -> Iterator[dict]:
         "max_turns": cfg.max_turns,
         "brain_chars": len(context),
         "session_id": session_id,
+        "thread_id": cfg.thread_id,
+        "resumed": cfg.resume,
         "started_at": _now(),
         "status": "running",
     }

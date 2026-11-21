@@ -8,6 +8,14 @@ Only reachable from this Mac (127.0.0.1), never from the network.
   GET  /api/runs/{id}/stream      live timeline of a run (Server-Sent Events)
   POST /api/runs/{id}/stop        stop a running agent
   GET  /api/stats                 today's runs and tokens
+
+  Chats (threads):
+  GET   /api/threads              all chats, newest activity first
+  POST  /api/threads              start a chat with a first message
+  GET   /api/threads/{id}         one chat with all its messages
+  POST  /api/threads/{id}/messages   send a message
+  POST  /api/threads/{id}/stop    stop the reply in progress
+  PATCH /api/threads/{id}         rename, mark done, or reopen
 """
 from __future__ import annotations
 
@@ -22,9 +30,10 @@ from pydantic import BaseModel, Field
 
 from .brain import project_note
 from .config import HARNESS_ROOT
-from .manager import MAX_CONCURRENT, RunManager, TooManyRuns, load_items
+from .manager import MAX_CONCURRENT, RunManager, TooManyRuns, load_items, read_meta
 from .projects import discover_projects, get_project
 from .runner import PROFILES, RunConfig, list_runs
+from .threads import Thread, list_threads, load_thread, new_thread, record_turn, turn_config
 
 app = FastAPI(title="Harness")
 manager = RunManager()
@@ -48,7 +57,7 @@ def _run_summary(meta: dict) -> dict:
         status = "interrupted"
     return {k: meta.get(k) for k in ("run_id", "project", "prompt", "model", "started_at", "ended_at",
                                      "num_turns", "duration_ms", "tokens_used", "token_budget",
-                                     "api_equivalent_usd")} | {"status": status}
+                                     "api_equivalent_usd", "thread_id")} | {"status": status}
 
 
 @app.get("/api/projects")
@@ -131,6 +140,128 @@ def stats():
         tokens_today += m.get("tokens_used") or 0
     return {"runs_today": runs_today, "tokens_today": tokens_today,
             "active": manager.active_count(), "max_concurrent": MAX_CONCURRENT}
+
+
+# ---------- Chats ----------
+
+class NewThreadRequest(BaseModel):
+    project: str
+    message: str = Field(min_length=1, max_length=50_000)
+    model: str = "sonnet"
+    max_turns: int = Field(15, ge=1, le=100)
+    token_budget: int = Field(150_000, ge=5_000, le=2_000_000)
+
+
+class MessageRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=50_000)
+    model: str | None = None
+    max_turns: int = Field(15, ge=1, le=100)
+    token_budget: int = Field(150_000, ge=5_000, le=2_000_000)
+
+
+class ThreadPatch(BaseModel):
+    title: str | None = Field(None, min_length=1, max_length=120)
+    archived: bool | None = None
+
+
+def _running_run(thread: Thread) -> str | None:
+    for run_id in thread.run_ids:
+        live = manager.runs.get(run_id)
+        if live and not live.done:
+            return run_id
+    return None
+
+
+def _thread_summary(thread: Thread) -> dict:
+    metas = [m for m in (read_meta(r) for r in thread.run_ids) if m]
+    status = "working" if _running_run(thread) else "done" if thread.archived else "waiting"
+    last = metas[-1] if metas else {}
+    return {
+        "thread_id": thread.thread_id, "project": thread.project, "title": thread.title,
+        "model": thread.model, "created_at": thread.created_at, "updated_at": thread.updated_at,
+        "status": status, "messages": len(thread.run_ids),
+        "tokens_total": sum(m.get("tokens_used") or 0 for m in metas),
+        "last_reply": (last.get("result") or "")[:200], "last_status": last.get("status"),
+    }
+
+
+def _get_thread(thread_id: str) -> Thread:
+    thread = load_thread(thread_id)
+    if thread is None:
+        raise HTTPException(404, "No such chat.")
+    return thread
+
+
+def _send(thread: Thread, message: str, model: str | None, max_turns: int, token_budget: int) -> str:
+    model = model or thread.model
+    if model not in MODELS:
+        raise HTTPException(400, f"Model must be one of {MODELS}")
+    if _running_run(thread):
+        raise HTTPException(409, "Claude is still replying in this chat. Wait or stop it first.")
+    cfg = turn_config(thread, message, model, max_turns=max_turns, token_budget=token_budget)
+    try:
+        live = manager.start(cfg)
+    except TooManyRuns as e:
+        raise HTTPException(429, str(e))
+    record_turn(thread, live.run_id, model)
+    return live.run_id
+
+
+@app.get("/api/threads")
+def threads(project: str | None = None):
+    return [_thread_summary(t) for t in list_threads() if project in (None, t.project)]
+
+
+@app.post("/api/threads")
+def start_thread(req: NewThreadRequest):
+    try:
+        project = get_project(req.project)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    thread = new_thread(project, req.message, req.model)
+    try:
+        run_id = _send(thread, req.message, req.model, req.max_turns, req.token_budget)
+    except HTTPException:
+        thread.path.unlink(missing_ok=True)  # don't leave an empty chat behind
+        raise
+    return {"thread_id": thread.thread_id, "run_id": run_id}
+
+
+@app.get("/api/threads/{thread_id}")
+def get_thread(thread_id: str):
+    thread = _get_thread(thread_id)
+    turns = []
+    for run_id in thread.run_ids:
+        live = manager.runs.get(run_id)
+        meta = (live.meta if live else None) or read_meta(run_id) or {}
+        turns.append({"run_id": run_id, "message": meta.get("prompt", ""), "model": meta.get("model"),
+                      "started_at": meta.get("started_at"), "live": bool(live and not live.done)})
+    return _thread_summary(thread) | {"turns": turns}
+
+
+@app.post("/api/threads/{thread_id}/messages")
+def send_message(thread_id: str, req: MessageRequest):
+    thread = _get_thread(thread_id)
+    return {"run_id": _send(thread, req.message, req.model, req.max_turns, req.token_budget)}
+
+
+@app.post("/api/threads/{thread_id}/stop")
+def stop_thread(thread_id: str):
+    run_id = _running_run(_get_thread(thread_id))
+    if not run_id or not manager.stop(run_id):
+        raise HTTPException(404, "Nothing is running in this chat.")
+    return {"ok": True}
+
+
+@app.patch("/api/threads/{thread_id}")
+def update_thread(thread_id: str, req: ThreadPatch):
+    thread = _get_thread(thread_id)
+    if req.title is not None:
+        thread.title = req.title
+    if req.archived is not None:
+        thread.archived = req.archived
+    thread.save()
+    return _thread_summary(thread)
 
 
 # The built dashboard (dashboard/dist) is served at "/" once it exists.

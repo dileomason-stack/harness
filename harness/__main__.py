@@ -4,6 +4,8 @@
   python3 -m harness run <project> "what to do" [--model haiku|sonnet|opus] [--max-turns N] [--budget TOKENS]
   python3 -m harness runs
   python3 -m harness brain <project>
+  python3 -m harness chat <project> [--model haiku]   (a continuing conversation)
+  python3 -m harness threads
   .venv/bin/python -m harness serve      (the dashboard)
 """
 from __future__ import annotations
@@ -88,6 +90,54 @@ def cmd_brain(args) -> None:
     print(f"{DIM}{len(build_context(project.name)):,} characters total{RESET}")
 
 
+def cmd_chat(args) -> None:
+    from .threads import load_thread, new_thread, record_turn, turn_config
+
+    thread = None
+    if args.thread:
+        thread = load_thread(args.thread)
+        if thread is None:
+            raise ValueError(f"No chat called {args.thread}")
+        project_name = thread.project
+    else:
+        if not args.project:
+            raise ValueError("Give a project, or --thread <id> to continue a chat")
+        project_name = get_project(args.project).name
+    print(f"{BOLD}Chat in {project_name}{RESET} {DIM}· {args.model or (thread.model if thread else 'sonnet')} · "
+          f"type /quit to leave{RESET}")
+
+    while True:
+        try:
+            message = input(f"\n{GREEN}you ›{RESET} ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if not message:
+            continue
+        if message in ("/quit", "/exit"):
+            break
+        if thread is None:
+            thread = new_thread(get_project(project_name), message, args.model or "sonnet")
+        cfg = turn_config(thread, message, args.model, max_turns=args.max_turns, token_budget=args.budget)
+        try:
+            for event in run_agent(cfg):
+                if event["type"] == "harness_start":
+                    record_turn(thread, event["run_id"], cfg.model)
+                    continue
+                print_event(event)
+        except KeyboardInterrupt:
+            print(f"\n{RED}■ stopped{RESET}")
+    if thread:
+        print(f"{DIM}Chat saved: {thread.thread_id}  (continue with: chat --thread {thread.thread_id}){RESET}")
+
+
+def cmd_threads(_args) -> None:
+    from .threads import list_threads
+    for t in list_threads():
+        state = "done" if t.archived else ""
+        print(f"  {t.thread_id:<42} {t.project:<18} {len(t.run_ids):>2} msgs  {state:<5} {t.title[:40]}")
+
+
 def cmd_serve(args) -> None:
     import webbrowser
     import uvicorn  # only needed for the dashboard: lives in .venv
@@ -115,6 +165,15 @@ def main() -> None:
     brain = sub.add_parser("brain", help="show which notes a project's agents read")
     brain.add_argument("project")
     brain.set_defaults(func=cmd_brain)
+
+    chat = sub.add_parser("chat", help="chat with Claude in a project (continues across messages)")
+    chat.add_argument("project", nargs="?")
+    chat.add_argument("--thread", help="continue an existing chat")
+    chat.add_argument("--model", default=None)
+    chat.add_argument("--max-turns", type=int, default=15)
+    chat.add_argument("--budget", type=int, default=150_000)
+    chat.set_defaults(func=cmd_chat)
+    sub.add_parser("threads", help="list chats").set_defaults(func=cmd_threads)
 
     serve = sub.add_parser("serve", help="start the dashboard server")
     serve.add_argument("--port", type=int, default=8787)
