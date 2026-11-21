@@ -69,9 +69,24 @@ def build_command(cfg: RunConfig, session_id: str, context: str) -> list[str]:
     return cmd
 
 
+# Runs in progress, so the dashboard can stop one: run_id -> its claude process.
+_ACTIVE: dict[str, subprocess.Popen] = {}
+_STOP_REQUESTED: set[str] = set()
+
+
+def request_stop(run_id: str) -> bool:
+    proc = _ACTIVE.get(run_id)
+    if not proc:
+        return False
+    _STOP_REQUESTED.add(run_id)
+    proc.terminate()
+    return True
+
+
 def _new_run_id(project: Project) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", project.name.lower()).strip("-")
-    return f"{datetime.now():%Y%m%d-%H%M%S}-{slug}"
+    # The random ending keeps two runs started in the same second from colliding.
+    return f"{datetime.now():%Y%m%d-%H%M%S}-{slug}-{uuid.uuid4().hex[:4]}"
 
 
 def _write_meta(run_dir, meta: dict) -> None:
@@ -120,6 +135,7 @@ def run_agent(cfg: RunConfig) -> Iterator[dict]:
     )
     proc.stdin.write(cfg.prompt)
     proc.stdin.close()
+    _ACTIVE[run_id] = proc
 
     yield {"type": "harness_start", "run_id": run_id, "meta": meta}
 
@@ -151,6 +167,8 @@ def run_agent(cfg: RunConfig) -> Iterator[dict]:
                     u = message.get("usage", {})
                     tokens_used += sum(u.get(k, 0) for k in ("input_tokens", "cache_creation_input_tokens",
                                                              "cache_read_input_tokens", "output_tokens"))
+                    yield {"type": "harness_tokens", "tokens_used": tokens_used,
+                           "token_budget": cfg.token_budget}
                     if tokens_used > cfg.token_budget:
                         over_budget = True
                         proc.terminate()
@@ -168,6 +186,10 @@ def run_agent(cfg: RunConfig) -> Iterator[dict]:
         except subprocess.TimeoutExpired:
             proc.kill()
         stderr_file.close()
+        _ACTIVE.pop(run_id, None)
+        if run_id in _STOP_REQUESTED:
+            _STOP_REQUESTED.discard(run_id)
+            stopped = True
 
         if stopped:
             status = "stopped"
@@ -194,6 +216,15 @@ def run_agent(cfg: RunConfig) -> Iterator[dict]:
         _write_meta(run_dir, meta)
 
 
+def fill_tokens(meta: dict) -> dict:
+    """Older runs didn't record tokens_used; work it out from their final usage."""
+    if meta.get("tokens_used") is None and meta.get("usage"):
+        u = meta["usage"]
+        meta["tokens_used"] = sum(u.get(k, 0) for k in ("input_tokens", "cache_creation_input_tokens",
+                                                        "cache_read_input_tokens", "output_tokens"))
+    return meta
+
+
 def list_runs(limit: int = 20) -> list[dict]:
     if not RUNS_DIR.exists():
         return []
@@ -201,7 +232,7 @@ def list_runs(limit: int = 20) -> list[dict]:
     for run_dir in sorted(RUNS_DIR.iterdir(), reverse=True):
         meta_file = run_dir / "meta.json"
         if meta_file.exists():
-            metas.append(json.loads(meta_file.read_text()))
+            metas.append(fill_tokens(json.loads(meta_file.read_text())))
         if len(metas) >= limit:
             break
     return metas

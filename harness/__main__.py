@@ -4,6 +4,7 @@
   python3 -m harness run <project> "what to do" [--model haiku|sonnet|opus] [--max-turns N] [--budget TOKENS]
   python3 -m harness runs
   python3 -m harness brain <project>
+  .venv/bin/python -m harness serve      (the dashboard)
 """
 from __future__ import annotations
 
@@ -87,6 +88,17 @@ def cmd_brain(args) -> None:
     print(f"{DIM}{len(build_context(project.name)):,} characters total{RESET}")
 
 
+def cmd_serve(args) -> None:
+    import webbrowser
+    import uvicorn  # only needed for the dashboard: lives in .venv
+
+    url = f"http://127.0.0.1:{args.port}"
+    print(f"{BOLD}Harness dashboard:{RESET} {url}  {DIM}(Ctrl-C to quit){RESET}")
+    if not args.no_open:
+        webbrowser.open(url)
+    uvicorn.run("harness.server:app", host="127.0.0.1", port=args.port, log_level="warning")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="harness", description="Mason's agent harness")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -103,6 +115,11 @@ def main() -> None:
     brain = sub.add_parser("brain", help="show which notes a project's agents read")
     brain.add_argument("project")
     brain.set_defaults(func=cmd_brain)
+
+    serve = sub.add_parser("serve", help="start the dashboard server")
+    serve.add_argument("--port", type=int, default=8787)
+    serve.add_argument("--no-open", action="store_true", help="don't open the browser")
+    serve.set_defaults(func=cmd_serve)
 
     args = parser.parse_args()
     try:
