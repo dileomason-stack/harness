@@ -1,0 +1,14 @@
+# Personal: the second brain and agent run logs stay on this Mac only
+brain/
+runs/*
+!runs/.gitkeep
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Later: dashboard
+node_modules/
+dist/
+.DS_Store

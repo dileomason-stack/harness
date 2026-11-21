@@ -1,0 +1,37 @@
+"""Finds your projects: every folder inside ~/Developer."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from .config import PROJECTS_DIR
+
+
+@dataclass(frozen=True)
+class Project:
+    name: str
+    path: Path
+    is_git: bool  # git = version history, needed later for safe branch editing
+
+
+def discover_projects(root: Path = PROJECTS_DIR) -> list[Project]:
+    projects = []
+    for folder in sorted(root.iterdir(), key=lambda p: p.name.lower()):
+        if folder.is_dir() and not folder.name.startswith("."):
+            projects.append(Project(folder.name, folder, (folder / ".git").exists()))
+    return projects
+
+
+def get_project(name: str) -> Project:
+    """Find a project by name. Case doesn't matter, and a unique start works ("hold")."""
+    projects = discover_projects()
+    wanted = name.lower()
+    exact = [p for p in projects if p.name.lower() == wanted]
+    if exact:
+        return exact[0]
+    starts = [p for p in projects if p.name.lower().startswith(wanted)]
+    if len(starts) == 1:
+        return starts[0]
+    names = ", ".join(p.name for p in (starts or projects))
+    problem = "matches several projects" if starts else "isn't a project"
+    raise ValueError(f'"{name}" {problem}. Choose one of: {names}')

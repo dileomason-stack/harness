@@ -1,0 +1,207 @@
+"""The engine: launches one Claude Code agent in headless mode and streams what it does.
+
+How a run works:
+1. Build the `claude -p` command: model, turn limit, allowed tools, brain notes.
+2. Start it as a child process inside the project's folder.
+3. Claude prints one JSON "event" per line while it works (stream-json):
+   it started, it said something, it used a tool, it finished.
+4. We read each line the moment it arrives, save it to the run's log,
+   and pass it on to whoever is watching (the terminal now, the dashboard later).
+
+It uses the official `claude` program with your normal login, never an API key.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Iterator
+
+from .brain import build_context
+from .config import RUNS_DIR
+from .projects import Project
+
+# Permission profiles: which built-in tools an agent gets.
+# "read" can look at code but can't change files or run commands.
+PROFILES: dict[str, list[str]] = {
+    "read": ["Read", "Grep", "Glob"],
+}
+
+
+@dataclass
+class RunConfig:
+    project: Project
+    prompt: str
+    model: str = "sonnet"   # haiku = cheapest, sonnet = everyday, opus = hardest jobs
+    max_turns: int = 10     # each turn = one think-then-use-a-tool step
+    profile: str = "read"
+    use_brain: bool = True
+    # Safety cap on total tokens processed (every turn re-reads the conversation so far,
+    # so this grows fast). The run is stopped if it goes over.
+    token_budget: int = 120_000
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def build_command(cfg: RunConfig, session_id: str, context: str) -> list[str]:
+    tools = ",".join(PROFILES[cfg.profile])
+    cmd = [
+        "claude", "-p",                       # headless: the prompt comes in on stdin
+        "--output-format", "stream-json",     # one JSON event per line, live
+        "--verbose",                          # required for stream-json
+        "--model", cfg.model,
+        "--max-turns", str(cfg.max_turns),
+        "--session-id", session_id,           # our own ID, so the run can be resumed later
+        "--tools", tools,                     # the only built-in tools it has
+        "--allowedTools", tools,              # ...and they're pre-approved
+        "--permission-mode", "dontAsk",       # anything else is denied, not asked about
+        "--permission-prompts", "none",       # nobody is there to answer prompts
+        "--strict-mcp-config",                # no connectors (Gmail etc.) unless we add them
+    ]
+    if context:
+        cmd += ["--append-system-prompt", context]
+    return cmd
+
+
+def _new_run_id(project: Project) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", project.name.lower()).strip("-")
+    return f"{datetime.now():%Y%m%d-%H%M%S}-{slug}"
+
+
+def _write_meta(run_dir, meta: dict) -> None:
+    (run_dir / "meta.json").write_text(json.dumps(meta, indent=2))
+
+
+def run_agent(cfg: RunConfig) -> Iterator[dict]:
+    """Start an agent and yield each event as it happens."""
+    if cfg.profile not in PROFILES:
+        raise ValueError(f"Unknown profile {cfg.profile!r}. Options: {', '.join(PROFILES)}")
+
+    run_id = _new_run_id(cfg.project)
+    run_dir = RUNS_DIR / run_id
+    run_dir.mkdir(parents=True)
+    session_id = str(uuid.uuid4())
+    context = build_context(cfg.project.name) if cfg.use_brain else ""
+
+    meta = {
+        "run_id": run_id,
+        "project": cfg.project.name,
+        "project_path": str(cfg.project.path),
+        "prompt": cfg.prompt,
+        "model": cfg.model,
+        "profile": cfg.profile,
+        "max_turns": cfg.max_turns,
+        "brain_chars": len(context),
+        "session_id": session_id,
+        "started_at": _now(),
+        "status": "running",
+    }
+    _write_meta(run_dir, meta)
+
+    # Never let a stray API key make this a paid run: in -p mode it would win over your login.
+    env = os.environ.copy()
+    env.pop("ANTHROPIC_API_KEY", None)
+
+    stderr_file = open(run_dir / "stderr.log", "w")
+    proc = subprocess.Popen(
+        build_command(cfg, session_id, context),
+        cwd=cfg.project.path,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=stderr_file,  # to a file, so a chatty error stream can't jam the pipe
+        text=True,
+        env=env,
+    )
+    proc.stdin.write(cfg.prompt)
+    proc.stdin.close()
+
+    yield {"type": "harness_start", "run_id": run_id, "meta": meta}
+
+    result: dict | None = None
+    stopped = False
+    over_budget = False
+    tokens_used = 0
+    counted_messages: set[str] = set()
+    try:
+        with open(run_dir / "events.jsonl", "w") as log:
+            for line in proc.stdout:
+                line = line.strip()
+                if not line:
+                    continue
+                log.write(line + "\n")
+                log.flush()
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    event = {"type": "raw", "text": line}
+                if event.get("type") == "result":
+                    result = event
+                yield event
+
+                # Token budget: add up each model call once (one call can arrive as several events).
+                message = event.get("message", {}) if event.get("type") == "assistant" else {}
+                if message.get("id") and message["id"] not in counted_messages:
+                    counted_messages.add(message["id"])
+                    u = message.get("usage", {})
+                    tokens_used += sum(u.get(k, 0) for k in ("input_tokens", "cache_creation_input_tokens",
+                                                             "cache_read_input_tokens", "output_tokens"))
+                    if tokens_used > cfg.token_budget:
+                        over_budget = True
+                        proc.terminate()
+                        yield {"type": "harness_over_budget", "tokens_used": tokens_used,
+                               "token_budget": cfg.token_budget}
+                        break
+        proc.wait()
+    except (KeyboardInterrupt, GeneratorExit):
+        stopped = True
+        proc.terminate()
+        raise
+    finally:
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        stderr_file.close()
+
+        if stopped:
+            status = "stopped"
+        elif over_budget:
+            status = "over_budget"
+        elif result and not result.get("is_error") and result.get("subtype") == "success":
+            status = "done"
+        else:
+            status = "error"
+        meta.update(
+            status=status,
+            tokens_used=tokens_used,
+            token_budget=cfg.token_budget,
+            ended_at=_now(),
+            exit_code=proc.returncode,
+            num_turns=(result or {}).get("num_turns"),
+            duration_ms=(result or {}).get("duration_ms"),
+            # What the run would cost on the paid API. On your plan it isn't billed,
+            # but it's a good way to compare how heavy runs are.
+            api_equivalent_usd=(result or {}).get("total_cost_usd"),
+            usage=(result or {}).get("usage"),
+            result=(result or {}).get("result"),
+        )
+        _write_meta(run_dir, meta)
+
+
+def list_runs(limit: int = 20) -> list[dict]:
+    if not RUNS_DIR.exists():
+        return []
+    metas = []
+    for run_dir in sorted(RUNS_DIR.iterdir(), reverse=True):
+        meta_file = run_dir / "meta.json"
+        if meta_file.exists():
+            metas.append(json.loads(meta_file.read_text()))
+        if len(metas) >= limit:
+            break
+    return metas
