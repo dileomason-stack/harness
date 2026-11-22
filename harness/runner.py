@@ -17,7 +17,7 @@ import os
 import re
 import subprocess
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Iterator
 
@@ -31,6 +31,9 @@ from .projects import Project
 PROFILES: dict[str, list[str]] = {
     "read": ["Read", "Grep", "Glob"],
     "ask": ["WebSearch", "WebFetch"],
+    # Only Claude Code's tool search (it looks up connector tools when needed, so they don't fill memory),
+    # plus the read-only Gmail tools it's given.
+    "review": ["ToolSearch"],
 }
 BRAIN_TOOLS = ["mcp__harness__brain_search", "mcp__harness__brain_read",
                "mcp__harness__brain_save_session", "mcp__harness__brain_suggest_edit"]
@@ -60,6 +63,10 @@ class RunConfig:
     # Safety cap on total tokens processed (every turn re-reads the conversation so far,
     # so this grows fast). The run is stopped if it goes over.
     token_budget: int = 120_000
+    # Extra tool rules for special runs (the daily review's read-only Gmail access).
+    extra_allowed: list[str] = field(default_factory=list)
+    disallowed: list[str] = field(default_factory=list)
+    use_account_connectors: bool = False  # load the connectors from your Claude account (Gmail etc.)
 
 
 def _now() -> str:
@@ -72,7 +79,7 @@ def _now_precise() -> str:
 
 def build_command(cfg: RunConfig, session_id: str, context: str) -> list[str]:
     tools = ",".join(PROFILES[cfg.profile])
-    allowed = PROFILES[cfg.profile] + (BRAIN_TOOLS if cfg.profile in PROFILE_HAS_BRAIN_TOOLS else [])
+    allowed = PROFILES[cfg.profile] + (BRAIN_TOOLS if cfg.profile in PROFILE_HAS_BRAIN_TOOLS else []) + cfg.extra_allowed
     cmd = [
         "claude", "-p",                       # headless: the prompt comes in on stdin
         "--output-format", "stream-json",     # one JSON event per line, live
@@ -83,8 +90,11 @@ def build_command(cfg: RunConfig, session_id: str, context: str) -> list[str]:
         "--allowedTools", ",".join(allowed),  # ...and they're pre-approved
         "--permission-mode", "dontAsk",       # anything else is denied, not asked about
         "--permission-prompts", "none",       # nobody is there to answer prompts
-        "--strict-mcp-config",                # no connectors (Gmail etc.) unless we add them
     ]
+    if not cfg.use_account_connectors:
+        cmd += ["--strict-mcp-config"]        # no connectors (Gmail etc.) unless asked for
+    if cfg.disallowed:
+        cmd += ["--disallowedTools", ",".join(cfg.disallowed)]
     if cfg.profile in PROFILE_HAS_BRAIN_TOOLS:
         cmd += ["--mcp-config", json.dumps({"mcpServers": {"harness": {
             "command": str(HARNESS_ROOT / ".venv" / "bin" / "python"),

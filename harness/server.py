@@ -276,6 +276,32 @@ def _save_ask_chat(meta: dict) -> None:
 
 manager.on_finish.append(_save_ask_chat)
 
+
+# ---------- Daily review ----------
+
+from . import review  # noqa: E402
+
+manager.on_finish.append(review.save)
+
+
+@app.post("/api/review")
+def run_review():
+    try:
+        live = manager.start(review.config())
+    except TooManyRuns as e:
+        raise HTTPException(429, str(e))
+    return {"run_id": live.run_id}
+
+
+@app.get("/api/review")
+def get_review():
+    data = review.latest()
+    last = data.get("last_run")
+    if last:
+        live = manager.runs.get(last["run_id"])
+        data["running"] = bool(live and not live.done)
+    return data
+
 # Lifetime token ledger: refreshed in the background every minute.
 from . import usage  # noqa: E402
 
@@ -326,6 +352,18 @@ def brain_save(req: NoteSave):
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(req.content)
     return {"ok": True, "path": brain_mod.rel_of(p)}
+
+
+class NewNote(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    content: str = Field(min_length=1, max_length=500_000)
+    folder: str = "notes"
+
+
+@app.post("/api/brain/notes")
+def brain_create(req: NewNote):
+    """Mason adding a new note (e.g. a claude.ai chat he wants to keep)."""
+    return {"path": brain_mod.create_note(req.folder, req.title, req.content)}
 
 
 @app.get("/api/brain/search")

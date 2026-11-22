@@ -192,3 +192,19 @@ def resolve_suggestion(sid: str, approve: bool) -> dict:
     s["resolved_at"] = _dt.now().astimezone().isoformat(timespec="seconds")
     path.write_text(_json.dumps(s, indent=2))
     return s
+
+
+def create_note(folder: str, title: str, content: str) -> str:
+    """A brand-new note from Mason (e.g. a claude.ai chat he pasted in). Never overwrites."""
+    folder = _re.sub(r"[^a-z0-9-]+", "-", folder.lower()).strip("-") or "notes"
+    slug = _re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:50] or "note"
+    base = BRAIN_DIR / folder
+    base.mkdir(parents=True, exist_ok=True)
+    path, n = base / f"{_dt.now():%Y-%m-%d}-{slug}.md", 2
+    while path.exists():
+        path, n = base / f"{_dt.now():%Y-%m-%d}-{slug}-{n}.md", n + 1
+    body = content.strip()
+    if not body.startswith("# "):
+        body = f"# {title.strip()}\n\n- saved {_dt.now():%Y-%m-%d}\n\n{body}"
+    path.write_text(body + "\n")
+    return rel_of(path)

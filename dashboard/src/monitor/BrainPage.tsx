@@ -1,6 +1,6 @@
 // Brain: read and edit your notes, follow [[links]], see backlinks, and approve or reject
 // changes that Claude suggested.
-import { Check, FileText, FolderOpen, Pencil, Save, Search, Sparkles, X } from 'lucide-react'
+import { Check, FileText, FolderOpen, Pencil, Plus, Save, Search, Sparkles, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -12,8 +12,8 @@ interface NoteRow { path: string; title: string; folder: string; updated: string
 interface Suggestion { id: string; note: string; mode: 'append' | 'replace'; content: string; reason: string; source: string; created_at: string }
 interface NoteDetail { path: string; title: string; content: string; links: string[]; backlinks: string[]; pending: Suggestion[] }
 
-const FOLDER_ORDER = ['.', 'projects', 'sessions', 'chats', 'daily']
-const FOLDER_LABEL: Record<string, string> = { '.': 'Core', projects: 'Projects', sessions: 'Session summaries', chats: 'Ask chats', daily: 'Daily reviews' }
+const FOLDER_ORDER = ['.', 'daily', 'projects', 'notes', 'chats', 'sessions']
+const FOLDER_LABEL: Record<string, string> = { '.': 'Core', projects: 'Projects', sessions: 'Session summaries', chats: 'Chats (Ask + saved)', daily: 'Daily reviews', notes: 'Notes' }
 
 const get = <T,>(path: string) => () => fetch(path).then((r) => r.json() as Promise<T>)
 
@@ -37,7 +37,11 @@ function NoteMarkdown({ text, onLink }: { text: string; onLink: (name: string) =
 export function BrainPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
   const [notes, refreshNotes] = usePolling(get<NoteRow[]>('/api/brain/notes'), 5000)
   const [suggestions, refreshSuggestions] = usePolling(get<Suggestion[]>('/api/brain/suggestions'), 5000)
-  const [open, setOpen] = useState('me.md')
+  const [open, setOpen] = useState(() => {
+    try { const n = localStorage.getItem('brainOpen'); localStorage.removeItem('brainOpen'); return n || 'me.md' } catch { return 'me.md' }
+  })
+  const [creating, setCreating] = useState(false)
+  const [newNote, setNewNote] = useState({ kind: 'chats', title: '', content: '' })
   const [note, setNote] = useState<NoteDetail | null>(null)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
@@ -82,6 +86,19 @@ export function BrainPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
 
   const openByName = (name: string) => setOpen(name)
 
+  async function createNote() {
+    if (!newNote.title.trim() || !newNote.content.trim()) return
+    const res = await fetch('/api/brain/notes', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ folder: newNote.kind, title: newNote.title, content: newNote.content }) })
+    if (res.ok) {
+      const { path } = await res.json()
+      setCreating(false)
+      setNewNote({ kind: 'chats', title: '', content: '' })
+      refreshNotes()
+      setOpen(path)
+    }
+  }
+
   return (
     <div className="monitor flex h-full flex-col font-sans">
       <TopBar active="brain" subtitle="BRAIN" onNavigate={onNavigate}>
@@ -91,6 +108,10 @@ export function BrainPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
       <div className="flex min-h-0 flex-1 gap-3 p-3">
         {/* Notes list */}
         <aside className="flex w-[270px] shrink-0 flex-col rounded-xl border border-line bg-panel/80">
+          <button onClick={() => setCreating(true)}
+            className="mx-3 mt-3 flex items-center justify-center gap-2 rounded-lg border border-cyan/40 py-2 text-xs font-semibold text-cyan hover:bg-cyan/10">
+            <Plus className="size-4" /> New note
+          </button>
           <div className="m-3 flex items-center gap-2 rounded-lg border border-line bg-black/30 px-2.5 py-1.5 focus-within:border-cyan/50">
             <Search className="size-3.5 text-dim" />
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search the brain…"
@@ -115,7 +136,7 @@ export function BrainPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
                   <FolderOpen className="size-3" />{FOLDER_LABEL[folder] ?? folder}<span className="text-dim/60">{list.length}</span>
                 </div>
                 {list.slice(0, folder === 'chats' || folder === 'sessions' ? 12 : 50).map((n) => (
-                  <button key={n.path} onClick={() => setOpen(n.path)}
+                  <button key={n.path} onClick={() => { setCreating(false); setOpen(n.path) }}
                     className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left ${open === n.path ? 'bg-cyan/10 text-cyan' : 'text-bright hover:bg-white/[0.04]'}`}>
                     <FileText className="size-3.5 shrink-0 opacity-60" />
                     <span className="truncate text-xs">{n.title}</span>
@@ -127,9 +148,32 @@ export function BrainPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
           </div>
         </aside>
 
-        {/* The note */}
+        {/* The note (or the new-note form) */}
         <main className="flex min-w-0 flex-1 flex-col rounded-xl border border-line bg-panel/60">
-          {note && (
+          {creating && (
+            <div className="flex-1 overflow-y-auto px-6 py-5">
+              <div className="mx-auto max-w-3xl space-y-3">
+                <div className="font-mono text-[11px] tracking-[0.25em] text-cyan">NEW NOTE</div>
+                <div className="flex gap-2">
+                  {([['chats', 'Saved chat (from claude.ai)'], ['notes', 'Note']] as const).map(([k, label]) => (
+                    <button key={k} onClick={() => setNewNote({ ...newNote, kind: k })}
+                      className={`rounded-lg border px-3 py-1 text-xs ${newNote.kind === k ? 'border-cyan/60 text-cyan' : 'border-line text-dim hover:text-bright'}`}>{label}</button>
+                  ))}
+                </div>
+                <input value={newNote.title} onChange={(e) => setNewNote({ ...newNote, title: e.target.value })} placeholder="Title (e.g. TA position application)"
+                  className="w-full rounded-lg border border-line bg-black/40 px-3 py-2 text-sm text-bright placeholder:text-dim/70 focus:border-cyan/50 focus:outline-none" />
+                <textarea value={newNote.content} onChange={(e) => setNewNote({ ...newNote, content: e.target.value })}
+                  placeholder={newNote.kind === 'chats' ? 'Paste the chat here (select all in the claude.ai chat, copy, paste)…' : 'Write anything you want your chats and agents to know…'}
+                  className="h-[50vh] w-full resize-none rounded-lg border border-line bg-black/40 p-3 font-mono text-xs leading-relaxed text-bright placeholder:text-dim/70 focus:border-cyan/50 focus:outline-none" />
+                <div className="flex justify-end gap-2">
+                  <button onClick={() => setCreating(false)} className="rounded-lg border border-line px-3 py-1 text-xs text-dim hover:text-bright">Cancel</button>
+                  <button onClick={createNote} disabled={!newNote.title.trim() || !newNote.content.trim()}
+                    className="flex items-center gap-1 rounded-lg bg-cyan px-3 py-1 text-xs font-semibold text-black disabled:opacity-30"><Save className="size-3" />Save to brain</button>
+                </div>
+              </div>
+            </div>
+          )}
+          {note && !creating && (
             <>
               <header className="flex items-center gap-3 border-b border-line px-6 py-3">
                 <div className="min-w-0">

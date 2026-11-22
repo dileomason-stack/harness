@@ -7,7 +7,7 @@ import { AccessLog } from './AccessLog'
 import { TopBar, type Page } from './TopBar'
 import { BrainSphere, type BrainHandle } from './BrainSphere'
 import { ACTION_COLOR } from './colors'
-import { ActorsPanel, BudgetPanel, LanesPanel, NeedsYouPanel, ProjectsPanel } from './Panels'
+import { ActorsPanel, BudgetPanel, LanesPanel, NeedsYouPanel, ProjectsPanel, ReviewPanel } from './Panels'
 import type { Graph, LogEntry, Overview, ProjectRow } from './types'
 
 const get = <T,>(path: string) => () => fetch(path).then((r) => r.json() as Promise<T>)
@@ -84,6 +84,7 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
         {/* Left: status */}
         <aside className="w-[290px] shrink-0 space-y-3 overflow-y-auto pr-1">
           {overview && <>
+            <ReviewPanel onOpenNote={(note) => { try { localStorage.setItem('brainOpen', note) } catch { /* ignore */ } onNavigate('brain') }} />
             <NeedsYouPanel items={overview.needs_you} onOpen={openSession} />
             <ActorsPanel actors={actors} selected={actorFilter} onOpen={openSession}
               onSelect={(a) => setActorFilter(actorFilter === a.id ? null : a.id)} />
