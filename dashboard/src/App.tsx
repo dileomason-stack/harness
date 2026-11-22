@@ -7,6 +7,7 @@ import { RunDrawer } from './components/RunDrawer'
 import { RunsTable } from './components/RunsTable'
 import { Sidebar, type View } from './components/Sidebar'
 import { fmtTokens, greeting } from './format'
+import { MonitorPage } from './monitor/MonitorPage'
 
 const RECENT_MS = 2 * 60 * 60 * 1000 // cards stay on the board for 2 hours unless hidden
 
@@ -18,7 +19,7 @@ function saveHidden(ids: string[]) {
 }
 
 export default function App() {
-  const [view, setView] = useState<View>('agents')
+  const [view, setView] = useState<View>('monitor')
   const [project, setProject] = useState('')
   const [openRun, setOpenRun] = useState<string | null>(null)
   const [launched, setLaunched] = useState<string[]>([])
@@ -48,6 +49,8 @@ export default function App() {
     await api.stop(runId).catch(() => {})
     refreshRuns(); refreshStats()
   }
+
+  if (view === 'monitor') return <MonitorPage onNavigate={setView} />
 
   return (
     <div className="flex h-full">

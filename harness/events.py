@@ -26,6 +26,14 @@ def _tool_detail(tool_input: dict) -> str:
 
 
 def normalize(event: dict) -> list[dict]:
+    items = _normalize(event)
+    if ts := event.get("harness_ts"):
+        for item in items:
+            item["ts"] = ts
+    return items
+
+
+def _normalize(event: dict) -> list[dict]:
     kind = event.get("type")
 
     if kind == "harness_start":
@@ -44,8 +52,11 @@ def normalize(event: dict) -> list[dict]:
             if block.get("type") == "text" and block.get("text", "").strip():
                 items.append({"kind": "text", "text": block["text"].strip()})
             elif block.get("type") == "tool_use":
+                tool_input = block.get("input", {})
                 items.append({"kind": "tool", "id": block.get("id"), "name": block.get("name"),
-                              "detail": _tool_detail(block.get("input", {}))})
+                              "detail": _tool_detail(tool_input),
+                              # the file or folder it touched, if any (the Monitor aims its beams here)
+                              "path": tool_input.get("file_path") or tool_input.get("path")})
         return items
 
     if kind == "user":

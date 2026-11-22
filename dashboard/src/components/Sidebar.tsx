@@ -1,11 +1,12 @@
 // Left side: navigation and your projects.
-import { Brain, History, LayoutDashboard, ShieldCheck } from 'lucide-react'
+import { Brain, History, LayoutDashboard, Network, ShieldCheck } from 'lucide-react'
 import { timeAgo } from '../format'
 import type { Project } from '../types'
 
-export type View = 'agents' | 'history' | 'brain'
+export type View = 'monitor' | 'agents' | 'history' | 'brain'
 
 const NAV: { id: View; label: string; icon: typeof Brain; soon?: string }[] = [
+  { id: 'monitor', label: 'Monitor', icon: Network },
   { id: 'agents', label: 'Agents', icon: LayoutDashboard },
   { id: 'history', label: 'History', icon: History },
   { id: 'brain', label: 'Brain', icon: Brain, soon: 'Mon' },

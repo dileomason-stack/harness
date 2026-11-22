@@ -264,6 +264,31 @@ def update_thread(thread_id: str, req: ThreadPatch):
     return _thread_summary(thread)
 
 
+# ---------- Brain Monitor ----------
+
+from . import monitor  # noqa: E402
+
+_graph_cache: dict = {"at": 0.0, "data": None}
+
+
+@app.get("/api/monitor/graph")
+def monitor_graph():
+    import time
+    if _graph_cache["data"] is None or time.time() - _graph_cache["at"] > 60:
+        _graph_cache.update(at=time.time(), data=monitor.graph())
+    return _graph_cache["data"]
+
+
+@app.get("/api/monitor/activity")
+def monitor_activity(limit: int = 300):
+    return monitor.activity(manager, limit)
+
+
+@app.get("/api/monitor/overview")
+def monitor_overview():
+    return monitor.overview(manager)
+
+
 # The built dashboard (dashboard/dist) is served at "/" once it exists.
 _dist = HARNESS_ROOT / "dashboard" / "dist"
 if _dist.exists():

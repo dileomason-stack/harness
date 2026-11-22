@@ -16,6 +16,13 @@
   --color-accent-600: #e05d0c;
   --color-paper: #f5f6f3;
   --color-ink: #16201a;
+  /* Brain Monitor (dark) */
+  --color-void: #05080d;
+  --color-panel: #0a121a;
+  --color-line: #172430;
+  --color-cyan: #3ee8ff;
+  --color-bright: #e3f4fa;
+  --color-dim: #7890a3;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
   --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
 }
@@ -53,3 +60,14 @@ body {
   background-size: 200% 100%;
   animation: sheen 1.8s linear infinite;
 }
+
+/* ---------- Brain Monitor ---------- */
+.monitor { background: radial-gradient(ellipse at 50% 40%, #0b1a24 0%, var(--color-void) 60%); color: var(--color-bright); }
+.monitor ::-webkit-scrollbar { width: 6px; }
+.monitor ::-webkit-scrollbar-thumb { background: #1d2c38; border-radius: 3px; }
+.brain-labels { position: absolute; inset: 0; pointer-events: none; }
+.brain-label { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.12em; text-shadow: 0 0 6px currentColor; white-space: nowrap; }
+.brain-label-project { opacity: 0.75; font-size: 9px; }
+.brain-label-actor { font-weight: 700; }
+@keyframes fresh { from { background: rgba(62, 232, 255, 0.16); } to { background: transparent; } }
+.log-fresh { animation: fresh 2.5s ease-out; }

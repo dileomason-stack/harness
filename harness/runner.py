@@ -21,8 +21,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Iterator
 
-from .brain import build_context
-from .config import RUNS_DIR
+from .brain import build_context, notes_for
+from .config import BRAIN_DIR, RUNS_DIR
 from .projects import Project
 
 # Permission profiles: which built-in tools an agent gets.
@@ -51,6 +51,10 @@ class RunConfig:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _now_precise() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
 def build_command(cfg: RunConfig, session_id: str, context: str) -> list[str]:
@@ -121,6 +125,8 @@ def run_agent(cfg: RunConfig) -> Iterator[dict]:
         "profile": cfg.profile,
         "max_turns": cfg.max_turns,
         "brain_chars": len(context),
+        # Which brain notes it was given (the Monitor shows these as LOAD lines).
+        "brain_notes": [str(n.relative_to(BRAIN_DIR)) for n in notes_for(cfg.project.name)] if context else [],
         "session_id": session_id,
         "thread_id": cfg.thread_id,
         "resumed": cfg.resume,
@@ -160,12 +166,14 @@ def run_agent(cfg: RunConfig) -> Iterator[dict]:
                 line = line.strip()
                 if not line:
                     continue
-                log.write(line + "\n")
-                log.flush()
                 try:
                     event = json.loads(line)
                 except json.JSONDecodeError:
                     event = {"type": "raw", "text": line}
+                # Stamp when it happened (Claude's events don't carry a time), for the access log.
+                event["harness_ts"] = _now_precise()
+                log.write(json.dumps(event) + "\n")
+                log.flush()
                 if event.get("type") == "result":
                     result = event
                 yield event
