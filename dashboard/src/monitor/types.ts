@@ -71,7 +71,10 @@ export interface ProjectRow {
 export interface Overview {
   actors: Actor[]
   needs_you: Alert[]
-  budget: { today: number; today_new: number; by_project: [string, number][] }
+  budget: {
+    today: number; today_new: number; by_project: [string, number][]
+    week?: number; week_new?: number; lifetime?: number; lifetime_new?: number; since?: string | null; logs?: number
+  }
   lanes: { actor: string; ts: string; action: Action }[]
   active: number
   notes: number

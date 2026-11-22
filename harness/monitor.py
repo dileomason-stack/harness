@@ -15,7 +15,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import sessions
+from . import sessions, usage
 from .config import BRAIN_DIR, PROJECTS_DIR
 from .manager import RunManager, load_items, read_meta
 from .projects import discover_projects
@@ -128,6 +128,10 @@ def _recent_metas(hours: int = 24, limit: int = 80) -> list[dict]:
     return [m for m in list_runs(limit) if datetime.fromisoformat(m["started_at"]) >= cutoff]
 
 
+def brain_action(tool: str) -> str:
+    return "SEARCH" if "search" in tool else "READ" if "read" in tool else "WRITE"
+
+
 def _ts(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
@@ -166,6 +170,9 @@ def activity(manager: RunManager, limit: int = 400) -> list[dict]:
                 continue
             text, node = _target(item.get("path"), meta)
             action = ACTION_OF.get(item["name"], "TOOL")
+            if item["name"].startswith("mcp__harness__brain"):  # the brain tools: show what was searched or read
+                action = brain_action(item["name"])
+                text, node = f"brain: {item['detail']}", "core"
             if action == "SEARCH":
                 text = f"{item['detail']}  in {text}" if item.get("path") else item["detail"]
             entries.append(base | {"id": f"{meta['run_id']}:{i}", "ts": item.get("ts") or meta["started_at"],
@@ -182,6 +189,8 @@ def activity(manager: RunManager, limit: int = 400) -> list[dict]:
                 continue
             text, node, project = _session_target(e.get("path"), e.get("cwd", ""), fallback)
             action = ACTION_OF.get(e["tool"], "TOOL")
+            if e["tool"].startswith("mcp__harness__brain"):
+                action = brain_action(e["tool"])
             if not e.get("path") or action == "RUN":
                 text = e["detail"][:140]
             elif action == "SEARCH":
@@ -292,7 +301,7 @@ def overview(manager: RunManager) -> dict:
     return {
         "actors": actor_list[:14],
         "needs_you": needs[:10],
-        "budget": {"today": total, "today_new": new,
+        "budget": {"today": total, "today_new": new, **usage.summary(),
                    "by_project": sorted(by_project.items(), key=lambda kv: kv[1], reverse=True)},
         "lanes": lanes,
         "active": manager.active_count(),

@@ -276,6 +276,11 @@ def _save_ask_chat(meta: dict) -> None:
 
 manager.on_finish.append(_save_ask_chat)
 
+# Lifetime token ledger: refreshed in the background every minute.
+from . import usage  # noqa: E402
+
+usage.keep_updated()
+
 
 # ---------- Brain tab ----------
 

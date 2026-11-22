@@ -147,7 +147,7 @@ export function ActorsPanel({ actors, selected, onSelect, onOpen }: {
 export function BudgetPanel({ b }: { b: Overview['budget'] }) {
   const max = Math.max(1, ...b.by_project.map(([, v]) => v))
   return (
-    <Panel title="Tokens · today" icon={<Gauge className="size-3" />}>
+    <Panel title="Tokens" icon={<Gauge className="size-3" />} right="today">
       <div className="flex items-baseline gap-3">
         <div>
           <div className="font-mono text-xl font-semibold text-bright">{fmtTokens(b.today_new)}</div>
@@ -158,6 +158,20 @@ export function BudgetPanel({ b }: { b: Overview['budget'] }) {
           <div className="text-[9px] uppercase tracking-wider text-dim/70" title="Includes re-reading the conversation from cache every turn (much cheaper).">incl. cache re-reads</div>
         </div>
       </div>
+      {b.lifetime != null && (
+        <div className="mt-2.5 grid grid-cols-2 gap-2 border-t border-line pt-2.5">
+          {([['Last 7 days', b.week_new, b.week], ['Lifetime', b.lifetime_new, b.lifetime]] as const).map(([label, n, t]) => (
+            <div key={label}>
+              <div className="text-[9px] uppercase tracking-wider text-dim">{label}</div>
+              <div className="font-mono text-sm font-semibold text-bright">{fmtTokens(n)} <span className="text-[10px] font-normal text-dim">new</span></div>
+              <div className="font-mono text-[10px] text-dim/70">{fmtTokens(t)} incl. cache</div>
+            </div>
+          ))}
+          <div className="col-span-2 text-[9px] text-dim/70">
+            Since {b.since ? new Date(b.since).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '–'} · Claude Code + harness on this Mac (claude.ai chats not included)
+          </div>
+        </div>
+      )}
       <div className="mt-2.5 space-y-1">
         {b.by_project.slice(0, 5).map(([name, v]) => (
           <div key={name} className="grid grid-cols-[96px_1fr_40px] items-center gap-2 text-[10px]">
