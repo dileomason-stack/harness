@@ -1,0 +1,201 @@
+// Brain: read and edit your notes, follow [[links]], see backlinks, and approve or reject
+// changes that Claude suggested.
+import { Check, FileText, FolderOpen, Pencil, Save, Search, Sparkles, X } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import { usePolling } from '../api'
+import { timeAgo } from '../format'
+import { TopBar, type Page } from './TopBar'
+
+interface NoteRow { path: string; title: string; folder: string; updated: string; links: number; size: number }
+interface Suggestion { id: string; note: string; mode: 'append' | 'replace'; content: string; reason: string; source: string; created_at: string }
+interface NoteDetail { path: string; title: string; content: string; links: string[]; backlinks: string[]; pending: Suggestion[] }
+
+const FOLDER_ORDER = ['.', 'projects', 'sessions', 'chats', 'daily']
+const FOLDER_LABEL: Record<string, string> = { '.': 'Core', projects: 'Projects', sessions: 'Session summaries', chats: 'Ask chats', daily: 'Daily reviews' }
+
+const get = <T,>(path: string) => () => fetch(path).then((r) => r.json() as Promise<T>)
+
+// [[Note name]] becomes a clickable link inside the rendered note.
+function withWikiLinks(text: string) {
+  return text.replace(/\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g, (_m, name: string) => `[${name.trim()}](#note:${encodeURIComponent(name.trim())})`)
+}
+
+function NoteMarkdown({ text, onLink }: { text: string; onLink: (name: string) => void }) {
+  return (
+    <div className="md text-bright">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+        a: ({ href, children }) => href?.startsWith('#note:')
+          ? <a href={href} onClick={(e) => { e.preventDefault(); onLink(decodeURIComponent(href.slice(6))) }}>{children}</a>
+          : <a href={href} target="_blank" rel="noreferrer">{children}</a>,
+      }}>{withWikiLinks(text)}</ReactMarkdown>
+    </div>
+  )
+}
+
+export function BrainPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
+  const [notes, refreshNotes] = usePolling(get<NoteRow[]>('/api/brain/notes'), 5000)
+  const [suggestions, refreshSuggestions] = usePolling(get<Suggestion[]>('/api/brain/suggestions'), 5000)
+  const [open, setOpen] = useState('me.md')
+  const [note, setNote] = useState<NoteDetail | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [query, setQuery] = useState('')
+  const [results, setResults] = useState<{ note: string; title: string; snippet: string[] }[] | null>(null)
+
+  const loadNote = (path: string) =>
+    fetch(`/api/brain/note?path=${encodeURIComponent(path)}`).then((r) => (r.ok ? r.json() : null)).then((d) => {
+      if (d) { setNote(d); setOpen(d.path) }
+    })
+  useEffect(() => { loadNote(open); setEditing(false) }, [open])
+
+  useEffect(() => {
+    if (!query.trim()) { setResults(null); return }
+    const id = setTimeout(() => fetch(`/api/brain/search?q=${encodeURIComponent(query)}`).then((r) => r.json()).then(setResults), 200)
+    return () => clearTimeout(id)
+  }, [query])
+
+  const groups = useMemo(() => {
+    const g = new Map<string, NoteRow[]>()
+    for (const n of notes ?? []) g.set(n.folder, [...(g.get(n.folder) ?? []), n])
+    for (const [k, list] of g) g.set(k, k === 'sessions' || k === 'chats' || k === 'daily' ? [...list].sort((a, b) => b.updated.localeCompare(a.updated)) : list)
+    return [...g.entries()].sort((a, b) => {
+      const ia = FOLDER_ORDER.indexOf(a[0]), ib = FOLDER_ORDER.indexOf(b[0])
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)
+    })
+  }, [notes])
+
+  async function save() {
+    if (!note) return
+    await fetch('/api/brain/note', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: note.path, content: draft }) })
+    setEditing(false)
+    loadNote(note.path)
+    refreshNotes()
+  }
+
+  async function decide(id: string, decision: 'approve' | 'reject') {
+    await fetch(`/api/brain/suggestions/${id}/${decision}`, { method: 'POST' })
+    refreshSuggestions()
+    if (note) loadNote(note.path)
+  }
+
+  const openByName = (name: string) => setOpen(name)
+
+  return (
+    <div className="monitor flex h-full flex-col font-sans">
+      <TopBar active="brain" subtitle="BRAIN" onNavigate={onNavigate}>
+        <span>{notes?.length ?? 0} NOTES</span>
+        {!!suggestions?.length && <span className="text-[#ffb020]">{suggestions.length} TO REVIEW</span>}
+      </TopBar>
+      <div className="flex min-h-0 flex-1 gap-3 p-3">
+        {/* Notes list */}
+        <aside className="flex w-[270px] shrink-0 flex-col rounded-xl border border-line bg-panel/80">
+          <div className="m-3 flex items-center gap-2 rounded-lg border border-line bg-black/30 px-2.5 py-1.5 focus-within:border-cyan/50">
+            <Search className="size-3.5 text-dim" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search the brain…"
+              className="w-full bg-transparent text-xs text-bright placeholder:text-dim/70 focus:outline-none" />
+          </div>
+          <div className="flex-1 overflow-y-auto px-2 pb-3">
+            {results ? (
+              <ul className="space-y-1">
+                {results.length === 0 && <li className="px-2 text-xs text-dim">No matches.</li>}
+                {results.map((r) => (
+                  <li key={r.note}>
+                    <button onClick={() => setOpen(r.note)} className="w-full rounded-lg px-2.5 py-1.5 text-left hover:bg-white/[0.04]">
+                      <div className="truncate text-xs font-medium text-bright">{r.title}</div>
+                      <div className="truncate text-[10px] text-dim">{r.snippet[0]}</div>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : groups.map(([folder, list]) => (
+              <div key={folder} className="mb-3">
+                <div className="flex items-center gap-1.5 px-2 pb-1 font-mono text-[10px] uppercase tracking-[0.18em] text-dim">
+                  <FolderOpen className="size-3" />{FOLDER_LABEL[folder] ?? folder}<span className="text-dim/60">{list.length}</span>
+                </div>
+                {list.slice(0, folder === 'chats' || folder === 'sessions' ? 12 : 50).map((n) => (
+                  <button key={n.path} onClick={() => setOpen(n.path)}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left ${open === n.path ? 'bg-cyan/10 text-cyan' : 'text-bright hover:bg-white/[0.04]'}`}>
+                    <FileText className="size-3.5 shrink-0 opacity-60" />
+                    <span className="truncate text-xs">{n.title}</span>
+                    {suggestions?.some((s) => s.note === n.path) && <span className="ml-auto size-1.5 shrink-0 rounded-full bg-[#ffb020]" />}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+        </aside>
+
+        {/* The note */}
+        <main className="flex min-w-0 flex-1 flex-col rounded-xl border border-line bg-panel/60">
+          {note && (
+            <>
+              <header className="flex items-center gap-3 border-b border-line px-6 py-3">
+                <div className="min-w-0">
+                  <div className="truncate text-base font-semibold text-bright">{note.title}</div>
+                  <div className="font-mono text-[10px] text-dim">brain/{note.path}</div>
+                </div>
+                <div className="ml-auto flex gap-2">
+                  {editing ? (
+                    <>
+                      <button onClick={() => setEditing(false)} className="rounded-lg border border-line px-3 py-1 text-xs text-dim hover:text-bright">Cancel</button>
+                      <button onClick={save} className="flex items-center gap-1 rounded-lg bg-cyan px-3 py-1 text-xs font-semibold text-black"><Save className="size-3" />Save</button>
+                    </>
+                  ) : (
+                    <button onClick={() => { setDraft(note.content); setEditing(true) }}
+                      className="flex items-center gap-1 rounded-lg border border-line px-3 py-1 text-xs text-dim hover:text-bright"><Pencil className="size-3" />Edit</button>
+                  )}
+                </div>
+              </header>
+              <div className="flex-1 overflow-y-auto px-6 py-5">
+                <div className="mx-auto max-w-3xl">
+                  {editing ? (
+                    <textarea value={draft} onChange={(e) => setDraft(e.target.value)}
+                      className="h-[60vh] w-full resize-none rounded-lg border border-line bg-black/40 p-4 font-mono text-xs leading-relaxed text-bright focus:border-cyan/50 focus:outline-none" />
+                  ) : <NoteMarkdown text={note.content} onLink={openByName} />}
+                </div>
+              </div>
+            </>
+          )}
+        </main>
+
+        {/* Links + suggestions */}
+        <aside className="w-[300px] shrink-0 space-y-3 overflow-y-auto">
+          <section className="rounded-xl border border-line bg-panel/80 p-3">
+            <div className="mb-2 flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-cyan">
+              <Sparkles className="size-3" /> To review <span className="ml-auto text-dim">{suggestions?.length ?? 0}</span>
+            </div>
+            {(suggestions ?? []).length === 0 && <p className="text-xs text-dim">No suggested changes. When Claude proposes an edit to a note, it waits here for you.</p>}
+            <div className="space-y-2">
+              {(suggestions ?? []).map((s) => (
+                <div key={s.id} className="rounded-lg border border-[#ffb020]/30 bg-white/[0.02] p-2.5">
+                  <button onClick={() => setOpen(s.note)} className="truncate font-mono text-[10px] text-[#ffb020] hover:underline">{s.mode === 'replace' ? 'REPLACE' : 'ADD TO'} brain/{s.note}</button>
+                  <p className="mt-1 text-[11px] text-bright">{s.reason}</p>
+                  <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-black/40 p-2 font-mono text-[10px] text-[#4ade80]">{s.content}</pre>
+                  <div className="mt-2 flex items-center gap-2">
+                    <span className="text-[10px] text-dim">{s.source} · {timeAgo(s.created_at)}</span>
+                    <button onClick={() => decide(s.id, 'reject')} className="ml-auto flex items-center gap-1 rounded border border-line px-2 py-0.5 text-[10px] text-dim hover:text-[#ff6b6b]"><X className="size-3" />Reject</button>
+                    <button onClick={() => decide(s.id, 'approve')} className="flex items-center gap-1 rounded bg-[#4ade80] px-2 py-0.5 text-[10px] font-semibold text-black"><Check className="size-3" />Approve</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+          {note && (['links', 'backlinks'] as const).map((k) => (
+            <section key={k} className="rounded-xl border border-line bg-panel/80 p-3">
+              <div className="mb-2 font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-cyan">{k === 'links' ? 'Links to' : 'Linked from'}</div>
+              {note[k].length === 0 ? <p className="text-xs text-dim">None</p> : (
+                <ul className="space-y-0.5">
+                  {note[k].map((p) => (
+                    <li key={p}><button onClick={() => setOpen(p)} className="truncate text-xs text-bright hover:text-cyan">{p.replace(/\.md$/, '')}</button></li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ))}
+        </aside>
+      </div>
+    </div>
+  )
+}

@@ -22,14 +22,27 @@ from datetime import datetime, timezone
 from typing import Iterator
 
 from .brain import build_context, notes_for
-from .config import BRAIN_DIR, RUNS_DIR
+from .config import BRAIN_DIR, HARNESS_ROOT, RUNS_DIR
 from .projects import Project
 
-# Permission profiles: which built-in tools an agent gets.
-# "read" can look at code but can't change files or run commands.
+# Permission profiles: which tools an agent gets.
+#   read  can look at code but can't change files or run commands (coding agents and chats)
+#   ask   the Ask page: web search plus the brain tools, no access to your files
 PROFILES: dict[str, list[str]] = {
     "read": ["Read", "Grep", "Glob"],
+    "ask": ["WebSearch", "WebFetch"],
 }
+BRAIN_TOOLS = ["mcp__harness__brain_search", "mcp__harness__brain_read",
+               "mcp__harness__brain_save_session", "mcp__harness__brain_suggest_edit"]
+PROFILE_HAS_BRAIN_TOOLS = {"ask"}
+
+ASK_GUIDE = """
+# This chat
+You are Mason's general assistant inside his harness: school, writing, research, planning.
+It is not tied to a code project. Be concise and practical.
+When he mentions earlier conversations or things he told you before, use brain_search first:
+every past Ask chat is saved in the brain under chats/, along with his project notes.
+The harness saves this chat to the brain automatically; don't call brain_save_session for it."""
 
 
 @dataclass
@@ -59,6 +72,7 @@ def _now_precise() -> str:
 
 def build_command(cfg: RunConfig, session_id: str, context: str) -> list[str]:
     tools = ",".join(PROFILES[cfg.profile])
+    allowed = PROFILES[cfg.profile] + (BRAIN_TOOLS if cfg.profile in PROFILE_HAS_BRAIN_TOOLS else [])
     cmd = [
         "claude", "-p",                       # headless: the prompt comes in on stdin
         "--output-format", "stream-json",     # one JSON event per line, live
@@ -66,11 +80,16 @@ def build_command(cfg: RunConfig, session_id: str, context: str) -> list[str]:
         "--model", cfg.model,
         "--max-turns", str(cfg.max_turns),
         "--tools", tools,                     # the only built-in tools it has
-        "--allowedTools", tools,              # ...and they're pre-approved
+        "--allowedTools", ",".join(allowed),  # ...and they're pre-approved
         "--permission-mode", "dontAsk",       # anything else is denied, not asked about
         "--permission-prompts", "none",       # nobody is there to answer prompts
         "--strict-mcp-config",                # no connectors (Gmail etc.) unless we add them
     ]
+    if cfg.profile in PROFILE_HAS_BRAIN_TOOLS:
+        cmd += ["--mcp-config", json.dumps({"mcpServers": {"harness": {
+            "command": str(HARNESS_ROOT / ".venv" / "bin" / "python"),
+            "args": ["-m", "harness.mcp_server"],
+            "env": {"PYTHONPATH": str(HARNESS_ROOT)}}}})]
     if cfg.resume:
         cmd += ["--resume", session_id]       # continue the conversation, with its memory
     else:
@@ -115,6 +134,8 @@ def run_agent(cfg: RunConfig) -> Iterator[dict]:
     run_dir.mkdir(parents=True)
     session_id = cfg.session_id or str(uuid.uuid4())
     context = build_context(cfg.project.name) if cfg.use_brain and not cfg.resume else ""
+    if cfg.profile == "ask" and not cfg.resume:
+        context += ASK_GUIDE
 
     meta = {
         "run_id": run_id,

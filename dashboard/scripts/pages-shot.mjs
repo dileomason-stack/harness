@@ -1,0 +1,20 @@
+// Screenshot the Ask and Brain pages. Usage: node scripts/pages-shot.mjs <url> <folder>
+import { webkit } from 'playwright'
+const [url = 'http://127.0.0.1:8787', out = '.'] = process.argv.slice(2)
+const browser = await webkit.launch()
+const page = await browser.newPage({ viewport: { width: 1470, height: 920 }, deviceScaleFactor: 2 })
+const errors = []
+page.on('pageerror', (e) => errors.push(e.message))
+await page.goto(url, { waitUntil: 'networkidle' })
+await page.getByRole('button', { name: 'Ask', exact: true }).click()
+await page.waitForTimeout(800)
+await page.getByText(/What pitch angle/).first().click()
+await page.waitForTimeout(2500)
+await page.screenshot({ path: `${out}/ask.png` })
+await page.getByRole('button', { name: 'Brain', exact: true }).click()
+await page.waitForTimeout(800)
+await page.getByRole('button', { name: /Hold This Thought/ }).first().click()
+await page.waitForTimeout(1500)
+await page.screenshot({ path: `${out}/brain.png` })
+console.log(errors.length ? `Page errors:\n${errors.join('\n')}` : 'No page errors')
+await browser.close()

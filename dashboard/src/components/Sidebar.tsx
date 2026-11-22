@@ -3,13 +3,13 @@ import { Brain, History, LayoutDashboard, Network, ShieldCheck } from 'lucide-re
 import { timeAgo } from '../format'
 import type { Project } from '../types'
 
-export type View = 'monitor' | 'agents' | 'history' | 'brain'
+export type View = 'monitor' | 'ask' | 'agents' | 'history' | 'brain'
 
 const NAV: { id: View; label: string; icon: typeof Brain; soon?: string }[] = [
   { id: 'monitor', label: 'Monitor', icon: Network },
   { id: 'agents', label: 'Agents', icon: LayoutDashboard },
   { id: 'history', label: 'History', icon: History },
-  { id: 'brain', label: 'Brain', icon: Brain, soon: 'Mon' },
+  { id: 'brain', label: 'Brain', icon: Brain },
 ]
 
 const AVATAR_COLORS = ['bg-brand-100 text-brand-800', 'bg-orange-100 text-orange-700', 'bg-sky-100 text-sky-700',

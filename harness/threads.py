@@ -41,6 +41,7 @@ class Thread:
     title: str
     session_id: str
     model: str = "sonnet"
+    profile: str = "read"
     created_at: str = field(default_factory=_now)
     updated_at: str = field(default_factory=_now)
     archived: bool = False
@@ -60,7 +61,7 @@ def _title_from(message: str) -> str:
     return first_line[:60] + ("…" if len(first_line) > 60 else "")
 
 
-def new_thread(project: Project, first_message: str, model: str = "sonnet") -> Thread:
+def new_thread(project: Project, first_message: str, model: str = "sonnet", profile: str = "read") -> Thread:
     slug = re.sub(r"[^a-z0-9]+", "-", project.name.lower()).strip("-")
     thread = Thread(
         thread_id=f"{datetime.now():%Y%m%d-%H%M%S}-{slug}-{uuid.uuid4().hex[:4]}",
@@ -68,6 +69,7 @@ def new_thread(project: Project, first_message: str, model: str = "sonnet") -> T
         title=_title_from(first_message),
         session_id=str(uuid.uuid4()),
         model=model,
+        profile=profile,
     )
     thread.save()
     return thread
@@ -103,6 +105,7 @@ def turn_config(thread: Thread, message: str, model: str | None = None, **limits
         session_id=thread.session_id,
         resume=session_exists(thread.session_id),
         thread_id=thread.thread_id,
+        profile=thread.profile,
         **limits,
     )
 
@@ -113,3 +116,23 @@ def record_turn(thread: Thread, run_id: str, model: str) -> None:
     thread.updated_at = _now()
     thread.archived = False  # writing in a done chat reopens it
     thread.save()
+
+
+def export_to_brain(thread: Thread) -> str | None:
+    """Save an Ask chat to the brain (brain/chats/), so future chats can search it. Rewritten after each reply."""
+    from .brain import BRAIN_DIR
+    from .manager import read_meta
+
+    lines = [f"# {thread.title}", "",
+             f"- Ask chat · started {thread.created_at[:10]} · last {thread.updated_at[:16].replace('T', ' ')} UTC · {thread.model}", ""]
+    for run_id in thread.run_ids:
+        meta = read_meta(run_id) or {}
+        if meta.get("prompt"):
+            lines += ["## Mason", "", meta["prompt"].strip(), ""]
+        if meta.get("result"):
+            lines += ["## Claude", "", meta["result"].strip(), ""]
+    folder = BRAIN_DIR / "chats"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{thread.thread_id}.md"
+    path.write_text("\n".join(lines))
+    return str(path.relative_to(BRAIN_DIR))

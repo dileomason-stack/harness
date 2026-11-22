@@ -71,3 +71,10 @@ body {
 .brain-label-actor { font-weight: 700; }
 @keyframes fresh { from { background: rgba(62, 232, 255, 0.16); } to { background: transparent; } }
 .log-fresh { animation: fresh 2.5s ease-out; }
+
+/* Markdown on dark pages */
+.monitor .md code { background: rgba(255,255,255,0.07); color: #cdeef7; }
+.monitor .md a { color: var(--color-cyan); text-decoration: none; border-bottom: 1px dotted rgba(62,232,255,0.5); }
+.monitor .md th, .monitor .md td { border-color: var(--color-line); }
+.monitor .md pre { background: #02050a; border: 1px solid var(--color-line); }
+.monitor .md h1, .monitor .md h2, .monitor .md h3 { color: var(--color-bright); }

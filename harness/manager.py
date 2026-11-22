@@ -33,6 +33,7 @@ class RunManager:
     def __init__(self) -> None:
         self.runs: dict[str, LiveRun] = {}
         self._lock = threading.Lock()
+        self.on_finish: list = []  # functions called with a run's final meta when it ends
 
     def active_count(self) -> int:
         return sum(1 for r in self.runs.values() if not r.done)
@@ -57,6 +58,11 @@ class RunManager:
         finally:
             meta = read_meta(live.run_id) or live.meta
             live.meta = meta
+            for hook in self.on_finish:
+                try:
+                    hook(meta)
+                except Exception as e:  # a hook failing must not break the run
+                    live.items.append({"kind": "text", "text": f"Harness hook error: {e}"})
             live.items.append({"kind": "end", "status": meta.get("status"), "meta": meta})
             live.done = True
 

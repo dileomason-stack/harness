@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import PROJECTS_DIR
+from .config import HARNESS_ROOT, PROJECTS_DIR
 
 
 @dataclass(frozen=True)
@@ -22,8 +22,15 @@ def discover_projects(root: Path = PROJECTS_DIR) -> list[Project]:
     return projects
 
 
+# The Ask page's chats aren't about a code project: they run in an empty folder of their own.
+ASK = Project("Ask", HARNESS_ROOT / "workspace" / "ask", False)
+
+
 def get_project(name: str) -> Project:
     """Find a project by name. Case doesn't matter, and a unique start works ("hold")."""
+    if name.lower() == "ask":
+        ASK.path.mkdir(parents=True, exist_ok=True)
+        return ASK
     projects = discover_projects()
     wanted = name.lower()
     exact = [p for p in projects if p.name.lower() == wanted]

@@ -1,0 +1,221 @@
+// Ask: everyday chats (school, writing, research) that remember. Every chat is saved to the brain,
+// and Claude searches past chats and notes when you refer to something from before.
+import { Brain, Globe, Loader2, MessageSquarePlus, Send, Square, Wrench } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { useRunStream, usePolling } from '../api'
+import { fmtTokens, timeAgo } from '../format'
+import { Markdown } from '../components/bits'
+import { summarize } from '../summarize'
+import { TopBar, type Page } from './TopBar'
+
+interface ThreadSummary {
+  thread_id: string
+  title: string
+  status: 'working' | 'waiting' | 'done'
+  updated_at: string
+  messages: number
+  tokens_total: number
+  model: string
+}
+interface ThreadDetail extends ThreadSummary {
+  turns: { run_id: string; message: string; live: boolean }[]
+}
+
+const MODELS = [
+  { id: 'haiku', hint: 'fast + light on usage' },
+  { id: 'sonnet', hint: 'better answers' },
+  { id: 'opus', hint: 'hardest questions' },
+] as const
+
+function loadSelected() {
+  try { return localStorage.getItem('askThread') } catch { return null }
+}
+
+function toolLabel(name: string, detail: string) {
+  if (name.includes('brain_search')) return { icon: Brain, text: `Searched your brain` }
+  if (name.includes('brain_read')) return { icon: Brain, text: `Read a brain note` }
+  if (name === 'WebSearch') return { icon: Globe, text: `Searched the web: ${detail}` }
+  if (name === 'WebFetch') return { icon: Globe, text: `Read a web page` }
+  return { icon: Wrench, text: name }
+}
+
+function Reply({ runId }: { runId: string }) {
+  const items = useRunStream(runId)
+  const view = summarize(items)
+  const running = view.status === 'running'
+  const texts = items.filter((i) => i.kind === 'text')
+  const answer = view.result?.text ?? (texts.length ? (texts[texts.length - 1] as { text: string }).text : '')
+  const tools = items.filter((i) => i.kind === 'tool') as { kind: 'tool'; name: string; detail: string; id: string }[]
+  return (
+    <div className="space-y-2">
+      {tools.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {tools.map((t) => {
+            const { icon: Icon, text } = toolLabel(t.name, t.detail)
+            return (
+              <span key={t.id} className="flex max-w-full items-center gap-1 truncate rounded-md border border-line bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-dim">
+                <Icon className="size-3 shrink-0 text-cyan" /><span className="truncate">{text}</span>
+              </span>
+            )
+          })}
+        </div>
+      )}
+      {answer ? <Markdown text={answer} /> : running && (
+        <div className="flex items-center gap-2 text-sm text-dim"><Loader2 className="size-4 animate-spin" /> Thinking…</div>
+      )}
+      {!running && view.status !== 'done' && (
+        <p className="font-mono text-[10px] text-[#fb923c]">Reply {view.status.replace('_', ' ')}.</p>
+      )}
+    </div>
+  )
+}
+
+export function AskPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
+  const [threads, refreshThreads] = usePolling(
+    () => fetch('/api/threads?project=Ask').then((r) => r.json() as Promise<ThreadSummary[]>), 3000)
+  const [selected, setSelected] = useState<string | null>(loadSelected)
+  const [detail, setDetail] = useState<ThreadDetail | null>(null)
+  const [text, setText] = useState('')
+  const [model, setModel] = useState<string>('haiku')
+  const [error, setError] = useState<string | null>(null)
+  const [sending, setSending] = useState(false)
+  const bottom = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => { try { if (selected) localStorage.setItem('askThread', selected); else localStorage.removeItem('askThread') } catch { /* ignore */ } }, [selected])
+
+  // Load the open chat, and keep refreshing it while Claude is replying.
+  useEffect(() => {
+    if (!selected) { setDetail(null); return }
+    let alive = true
+    const load = () => fetch(`/api/threads/${selected}`).then((r) => (r.ok ? r.json() : null)).then((d) => {
+      if (!alive) return
+      if (!d) { setSelected(null); return }
+      setDetail(d)
+      setModel(d.model)
+    })
+    load()
+    const id = setInterval(load, 2000)
+    return () => { alive = false; clearInterval(id) }
+  }, [selected])
+
+  useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }) }, [detail?.turns.length])
+
+  async function send() {
+    const message = text.trim()
+    if (!message || sending) return
+    setSending(true)
+    setError(null)
+    try {
+      const res = selected
+        ? await fetch(`/api/threads/${selected}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message, model }) })
+        : await fetch('/api/threads', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project: 'Ask', message, model }) })
+      const body = await res.json()
+      if (!res.ok) throw new Error(body.detail ?? 'Could not send')
+      setText('')
+      if (!selected) setSelected(body.thread_id)
+      else setDetail((d) => d && { ...d, status: 'working', turns: [...d.turns, { run_id: body.run_id, message, live: true }] })
+      refreshThreads()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  async function stop() {
+    if (selected) await fetch(`/api/threads/${selected}/stop`, { method: 'POST' })
+  }
+
+  const working = detail?.status === 'working'
+  return (
+    <div className="monitor flex h-full flex-col font-sans">
+      <TopBar active="ask" subtitle="ASK" onNavigate={onNavigate} />
+      <div className="flex min-h-0 flex-1 gap-3 p-3">
+        {/* Chat list */}
+        <aside className="flex w-[280px] shrink-0 flex-col rounded-xl border border-line bg-panel/80">
+          <button onClick={() => { setSelected(null); setText(''); box.current?.focus() }}
+            className="m-3 flex items-center justify-center gap-2 rounded-lg border border-cyan/40 py-2 text-xs font-semibold text-cyan hover:bg-cyan/10">
+            <MessageSquarePlus className="size-4" /> New chat
+          </button>
+          <div className="px-3 pb-1 font-mono text-[10px] uppercase tracking-[0.18em] text-dim">Chats</div>
+          <ul className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
+            {(threads ?? []).length === 0 && <li className="px-2 py-1 text-xs text-dim">No chats yet.</li>}
+            {(threads ?? []).map((t) => (
+              <li key={t.thread_id}>
+                <button onClick={() => setSelected(t.thread_id)}
+                  className={`w-full rounded-lg px-2.5 py-2 text-left transition ${selected === t.thread_id ? 'bg-cyan/10' : 'hover:bg-white/[0.04]'}`}>
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-xs font-medium text-bright">{t.title}</span>
+                    {t.status === 'working' && <Loader2 className="size-3 shrink-0 animate-spin text-[#4ade80]" />}
+                  </div>
+                  <div className="mt-0.5 font-mono text-[10px] text-dim">{timeAgo(t.updated_at)} · {t.messages} msg · {fmtTokens(t.tokens_total)}</div>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="border-t border-line p-3 text-[10px] leading-relaxed text-dim">
+            Every chat is saved to your brain. Ask "what did I say about…" in any chat and it searches past ones.
+          </p>
+        </aside>
+
+        {/* Conversation */}
+        <main className="flex min-w-0 flex-1 flex-col rounded-xl border border-line bg-panel/60">
+          <div className="flex-1 overflow-y-auto px-6 py-5">
+            <div className="mx-auto max-w-3xl space-y-6">
+              {!detail && (
+                <div className="pt-24 text-center">
+                  <div className="font-mono text-[11px] tracking-[0.25em] text-cyan">ASK ANYTHING</div>
+                  <p className="mt-2 text-sm text-dim">School, writing, research, planning. It remembers your past chats and knows your brain notes.</p>
+                </div>
+              )}
+              {detail?.turns.map((turn) => (
+                <div key={turn.run_id} className="space-y-3">
+                  <div className="flex justify-end">
+                    <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-md border border-cyan/20 bg-cyan/10 px-4 py-2.5 text-sm text-bright">{turn.message}</div>
+                  </div>
+                  <div className="text-bright"><Reply runId={turn.run_id} /></div>
+                </div>
+              ))}
+              <div ref={bottom} />
+            </div>
+          </div>
+
+          {/* Composer */}
+          <div className="border-t border-line p-3">
+            <div className="mx-auto max-w-3xl">
+              <div className="rounded-xl border border-line bg-black/30 p-2 focus-within:border-cyan/50">
+                <textarea ref={box} value={text} onChange={(e) => setText(e.target.value)} rows={2}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
+                  placeholder={detail ? 'Reply…' : 'Ask something…'}
+                  className="w-full resize-none bg-transparent px-2 py-1 text-sm text-bright placeholder:text-dim/70 focus:outline-none" />
+                <div className="flex items-center gap-2 px-1">
+                  <div className="flex rounded-md bg-white/5 p-0.5">
+                    {MODELS.map((m) => (
+                      <button key={m.id} onClick={() => setModel(m.id)} title={m.hint}
+                        className={`rounded px-2 py-0.5 font-mono text-[10px] capitalize ${model === m.id ? 'bg-white/10 text-cyan' : 'text-dim hover:text-bright'}`}>
+                        {m.id}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="text-[10px] text-dim/70">Enter to send · Shift+Enter for a new line</span>
+                  {working ? (
+                    <button onClick={stop} className="ml-auto flex items-center gap-1 rounded-lg border border-[#ff6b6b]/40 px-3 py-1 text-xs text-[#ff6b6b] hover:bg-[#ff6b6b]/10">
+                      <Square className="size-3 fill-current" /> Stop
+                    </button>
+                  ) : (
+                    <button onClick={send} disabled={!text.trim() || sending}
+                      className="ml-auto flex items-center gap-1 rounded-lg bg-cyan px-3 py-1 text-xs font-semibold text-black hover:bg-cyan/90 disabled:opacity-30">
+                      {sending ? <Loader2 className="size-3 animate-spin" /> : <Send className="size-3" />} Send
+                    </button>
+                  )}
+                </div>
+              </div>
+              {error && <p className="mt-1.5 text-xs text-[#ff6b6b]">{error}</p>}
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+  )
+}

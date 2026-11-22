@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import datetime
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -218,7 +219,7 @@ def start_thread(req: NewThreadRequest):
         project = get_project(req.project)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    thread = new_thread(project, req.message, req.model)
+    thread = new_thread(project, req.message, req.model, profile="ask" if project.name == "Ask" else "read")
     try:
         run_id = _send(thread, req.message, req.model, req.max_turns, req.token_budget)
     except HTTPException:
@@ -262,6 +263,84 @@ def update_thread(thread_id: str, req: ThreadPatch):
         thread.archived = req.archived
     thread.save()
     return _thread_summary(thread)
+
+
+# ---------- Ask chats are saved to the brain after every reply ----------
+
+def _save_ask_chat(meta: dict) -> None:
+    if meta.get("thread_id") and meta.get("project") == "Ask":
+        from .threads import export_to_brain
+        if (thread := load_thread(meta["thread_id"])):
+            export_to_brain(thread)
+
+
+manager.on_finish.append(_save_ask_chat)
+
+
+# ---------- Brain tab ----------
+
+from . import brain as brain_mod  # noqa: E402
+
+
+class NoteSave(BaseModel):
+    path: str
+    content: str = Field(max_length=500_000)
+
+
+@app.get("/api/brain/notes")
+def brain_notes():
+    out = []
+    for p in brain_mod.all_notes():
+        rel = brain_mod.rel_of(p)
+        out.append({"path": rel, "title": brain_mod.title_of(p), "folder": str(Path(rel).parent),
+                    "updated": datetime.fromtimestamp(p.stat().st_mtime).astimezone().isoformat(timespec="seconds"),
+                    "links": len(brain_mod.links_of(p)), "size": p.stat().st_size})
+    return out
+
+
+@app.get("/api/brain/note")
+def brain_note(path: str):
+    try:
+        p = brain_mod.find_note(path) or brain_mod.note_path(path)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not p.exists():
+        raise HTTPException(404, "No such note.")
+    return {"path": brain_mod.rel_of(p), "title": brain_mod.title_of(p), "content": p.read_text(),
+            "links": brain_mod.links_of(p), "backlinks": brain_mod.backlinks_of(p),
+            "pending": [s for s in brain_mod.list_suggestions() if s["note"] == brain_mod.rel_of(p)]}
+
+
+@app.put("/api/brain/note")
+def brain_save(req: NoteSave):
+    """Mason editing his own notes directly (no approval needed: it's him)."""
+    try:
+        p = brain_mod.note_path(req.path)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(req.content)
+    return {"ok": True, "path": brain_mod.rel_of(p)}
+
+
+@app.get("/api/brain/search")
+def brain_search_api(q: str):
+    return brain_mod.search(q, limit=20)
+
+
+@app.get("/api/brain/suggestions")
+def brain_suggestions():
+    return brain_mod.list_suggestions()
+
+
+@app.post("/api/brain/suggestions/{sid}/{decision}")
+def brain_decide(sid: str, decision: str):
+    if decision not in ("approve", "reject"):
+        raise HTTPException(400, "decision must be approve or reject")
+    try:
+        return brain_mod.resolve_suggestion(sid, decision == "approve")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 # ---------- Brain Monitor ----------

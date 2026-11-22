@@ -1,4 +1,4 @@
-import { Activity, Brain, Coins, Gauge } from 'lucide-react'
+import { Activity, Coins, Gauge } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { api, usePolling } from './api'
 import { AgentCard } from './components/AgentCard'
@@ -7,6 +7,8 @@ import { RunDrawer } from './components/RunDrawer'
 import { RunsTable } from './components/RunsTable'
 import { Sidebar, type View } from './components/Sidebar'
 import { fmtTokens, greeting } from './format'
+import { AskPage } from './monitor/AskPage'
+import { BrainPage } from './monitor/BrainPage'
 import { MonitorPage } from './monitor/MonitorPage'
 
 const RECENT_MS = 2 * 60 * 60 * 1000 // cards stay on the board for 2 hours unless hidden
@@ -51,6 +53,8 @@ export default function App() {
   }
 
   if (view === 'monitor') return <MonitorPage onNavigate={setView} />
+  if (view === 'ask') return <AskPage onNavigate={setView} />
+  if (view === 'brain') return <BrainPage onNavigate={setView} />
 
   return (
     <div className="flex h-full">
@@ -141,15 +145,6 @@ export default function App() {
             </>
           )}
 
-          {view === 'brain' && (
-            <div className="grid place-items-center rounded-3xl bg-white py-20 text-center ring-1 ring-slate-200/70">
-              <Brain className="size-10 text-brand-500" />
-              <h1 className="mt-3 text-lg font-bold">Brain view arrives Monday</h1>
-              <p className="mt-1 max-w-sm text-sm text-slate-500">
-                Your notes, clickable links between them, and a graph of how everything connects.
-              </p>
-            </div>
-          )}
         </div>
       </main>
 
