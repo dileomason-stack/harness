@@ -21,7 +21,7 @@ export interface LogEntry {
   run_id: string
   actor: string
   actor_label: string
-  actor_kind: 'chat' | 'agent'
+  actor_kind: 'chat' | 'agent' | 'session'
   project: string
   action: Action
   tool: string
@@ -32,15 +32,17 @@ export interface LogEntry {
 export interface Actor {
   id: string
   label: string
-  kind: 'chat' | 'agent'
+  kind: 'chat' | 'agent' | 'session'
   project: string
+  can_open: boolean
+  branch?: string
+  new_tokens: number
   status: string
   model?: string
   reads: number
   searches: number
   writes: number
   tokens: number
-  runs: number
   last_prompt: string
   last_action?: string
   last_at: string
@@ -52,14 +54,25 @@ export interface Alert {
   subject: string
   detail: string
   ts: string
+  open?: string // a Claude Code session id that can be resumed
+}
+
+export interface ProjectRow {
+  name: string
+  is_git: boolean
+  branch?: string
+  changes?: number
+  last_commit?: string
+  last_commit_at?: string
+  last_activity?: string | null
+  open_sessions: number
 }
 
 export interface Overview {
-  system: { cpu: number; cpu_history: number[]; ram_used_gb: number; ram_total_gb: number; ram_percent: number }
   actors: Actor[]
-  alerts: Alert[]
-  budget: { today: number; daily: number; by_project: [string, number][] }
-  vitals: { notes: number; links: number; unlinked: number; projects: number; chats: number; events_24h: number }
+  needs_you: Alert[]
+  budget: { today: number; today_new: number; by_project: [string, number][] }
   lanes: { actor: string; ts: string; action: Action }[]
   active: number
+  notes: number
 }

@@ -2,9 +2,10 @@
 
   graph()      the 3D brain: brain notes, project files and projects as nodes, plus links
   activity()   the access log: every READ / SEARCH / WRITE / LOAD by every chat and agent
-  overview()   actors (chats + agents), alerts, token budget, brain vitals, system stats
+  overview()   actors (Claude Code sessions + harness chats + agents), "needs you", tokens, activity lanes
+  projects()   per project: git branch, uncommitted changes, last commit, last activity, open sessions
 
-Everything comes from data the harness already keeps (runs/, threads/, brain/).
+Data comes from what the harness keeps (runs/, threads/, brain/) plus your Claude Code session logs.
 """
 from __future__ import annotations
 
@@ -14,15 +15,13 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import psutil
-
-from .config import BRAIN_DIR
+from . import sessions
+from .config import BRAIN_DIR, PROJECTS_DIR
 from .manager import RunManager, load_items, read_meta
 from .projects import discover_projects
 from .runner import list_runs
 from .threads import list_threads
 
-DAILY_TOKEN_BUDGET = 2_000_000  # a soft target for the "budget today" panel; change to taste
 FILES_PER_PROJECT = 500         # cap so huge repos don't swamp the sphere
 CODE_EXTENSIONS = {".swift", ".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".md", ".json", ".html", ".css",
                    ".sh", ".yml", ".yaml", ".toml", ".gs", ".sql", ".txt", ".plist", ".mdx", ".scss"}
@@ -129,9 +128,32 @@ def _recent_metas(hours: int = 24, limit: int = 80) -> list[dict]:
     return [m for m in list_runs(limit) if datetime.fromisoformat(m["started_at"]) >= cutoff]
 
 
-def activity(manager: RunManager, limit: int = 300) -> list[dict]:
-    titles = {t.thread_id: t.title for t in list_threads()}
+def _ts(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _harness_session_ids() -> set[str]:
+    """Claude Code sessions the harness itself started (already shown as chats/agents)."""
+    return {m["session_id"] for m in list_runs(1000) if m.get("session_id")}
+
+
+def _session_target(path: str | None, cwd: str, fallback: str | None) -> tuple[str, str, str | None]:
+    """(display text, graph node id, project) for a path touched in a Claude Code session."""
+    if path and not path.startswith("/"):
+        path = f"{cwd}/{path}"
+    project = sessions.project_of(path) if path else None
+    if project:
+        root = str(PROJECTS_DIR / project)
+        rel = path[len(root) + 1:] if path.startswith(root + "/") else ""
+        return (rel or project), (f"file:{project}/{rel}" if rel else f"project:{project}"), project
+    return (path or fallback or "~"), (f"project:{fallback}" if fallback else "core"), fallback
+
+
+def activity(manager: RunManager, limit: int = 400) -> list[dict]:
     entries = []
+
+    # Harness chats and agents
+    titles = {t.thread_id: t.title for t in list_threads()}
     for meta in _recent_metas():
         actor_id, label, actor_kind = _actor(meta, titles)
         base = {"run_id": meta["run_id"], "actor": actor_id, "actor_label": label, "actor_kind": actor_kind,
@@ -148,37 +170,56 @@ def activity(manager: RunManager, limit: int = 300) -> list[dict]:
                 text = f"{item['detail']}  in {text}" if item.get("path") else item["detail"]
             entries.append(base | {"id": f"{meta['run_id']}:{i}", "ts": item.get("ts") or meta["started_at"],
                                    "action": action, "tool": item["name"], "target": text, "node": node})
-    entries.sort(key=lambda e: e["ts"])
+
+    # Your Claude Code sessions (terminal, desktop app, IDE)
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+    for s in sessions.recent_sessions(hours=24, exclude=_harness_session_ids()):
+        fallback = sessions.main_project(s)
+        base = {"run_id": s.session_id, "actor": s.session_id, "actor_label": s.label, "actor_kind": "session"}
+        for e in s.entries:
+            when = _ts(e["ts"])
+            if when < cutoff:
+                continue
+            text, node, project = _session_target(e.get("path"), e.get("cwd", ""), fallback)
+            action = ACTION_OF.get(e["tool"], "TOOL")
+            if not e.get("path") or action == "RUN":
+                text = e["detail"][:140]
+            elif action == "SEARCH":
+                text = f"{e['detail'][:80]}  in {text}"
+            entries.append(base | {"id": f"s:{s.session_id}:{e['n']}", "ts": when.isoformat(timespec="milliseconds"),
+                                   "action": action, "tool": e["tool"], "target": text, "node": node,
+                                   "project": project or "other"})
+
+    entries.sort(key=lambda e: _ts(e["ts"]))
     return entries[-limit:]
 
 
-# ---------- Overview panels ----------
-
-_cpu_history: list[float] = []
-
-
-def _system() -> dict:
-    cpu = psutil.cpu_percent(interval=None)
-    _cpu_history.append(cpu)
-    del _cpu_history[:-60]
-    mem = psutil.virtual_memory()
-    return {"cpu": cpu, "cpu_history": list(_cpu_history), "ram_used_gb": round(mem.used / 1e9, 1),
-            "ram_total_gb": round(mem.total / 1e9, 1), "ram_percent": mem.percent}
-
+# ---------- Overview ----------
 
 def overview(manager: RunManager) -> dict:
     now = datetime.now(timezone.utc)
-    today = now.astimezone().date()
+    today = now.astimezone().date().isoformat()
     threads = {t.thread_id: t for t in list_threads()}
+    titles = {k: t.title for k, t in threads.items()}
     metas = _recent_metas(hours=24)
     log = activity(manager)
+    recent = sessions.recent_sessions(hours=24, exclude=_harness_session_ids())
 
     actors: dict[str, dict] = {}
+    for s in recent:
+        actors[s.session_id] = {
+            "id": s.session_id, "label": s.label, "kind": "session", "project": sessions.main_project(s) or "~",
+            "status": s.status(), "model": s.model, "branch": s.branch, "can_open": True,
+            "reads": 0, "searches": 0, "writes": 0,
+            "tokens": s.tokens_by_day.get(today, 0), "new_tokens": s.new_tokens_by_day.get(today, 0),
+            "last_prompt": s.last_prompt[:140],
+            "last_at": datetime.fromtimestamp(s.mtime, timezone.utc).isoformat(timespec="seconds"),
+        }
     for meta in reversed(metas):  # oldest first, so later runs overwrite "last" fields
-        actor_id, label, kind = _actor(meta, {k: t.title for k, t in threads.items()})
+        actor_id, label, kind = _actor(meta, titles)
         a = actors.setdefault(actor_id, {"id": actor_id, "label": label, "kind": kind, "project": meta["project"],
-                                         "reads": 0, "searches": 0, "writes": 0, "tokens": 0, "runs": 0})
-        a["runs"] += 1
+                                         "reads": 0, "searches": 0, "writes": 0, "tokens": 0, "new_tokens": 0,
+                                         "can_open": False})
         a["tokens"] += meta.get("tokens_used") or 0
         a["model"] = meta.get("model")
         a["last_prompt"] = meta.get("prompt", "")[:140]
@@ -191,18 +232,26 @@ def overview(manager: RunManager) -> dict:
         else:
             a["status"] = "running" if running else (meta.get("status") or "done")
     for e in log:
-        a = actors.get(e["actor"])
-        if a:
+        if (a := actors.get(e["actor"])):
             key = {"READ": "reads", "SEARCH": "searches", "WRITE": "writes"}.get(e["action"])
             if key:
                 a[key] += 1
             a["last_action"] = f"{e['action']} {e['target']}"
-    actor_list = sorted(actors.values(), key=lambda a: (a["status"] not in ("working", "running"), a["last_at"]),
-                        reverse=False)
-    actor_list = sorted(actor_list, key=lambda a: a["last_at"], reverse=True)
-    actor_list.sort(key=lambda a: a["status"] not in ("working", "running"))
+    order = {"working": 0, "running": 0, "waiting": 1}
+    actor_list = sorted(actors.values(), key=lambda a: a["last_at"], reverse=True)
+    actor_list.sort(key=lambda a: order.get(a["status"], 2))
 
-    alerts = []
+    # Needs you: things waiting on a decision or a reply from you.
+    needs = []
+    for s in recent:
+        if s.status() == "waiting" and s.last_turn_end and now - _ts(s.last_turn_end) < timedelta(hours=1):
+            needs.append({"level": "info", "title": "CLAUDE FINISHED", "subject": s.label,
+                          "detail": f"{sessions.main_project(s) or '~'} · you asked: {s.last_prompt[:80]}",
+                          "ts": _ts(s.last_turn_end).isoformat(timespec="seconds"), "open": s.session_id})
+    for a in actor_list:
+        if a["kind"] == "chat" and a["status"] == "waiting" and now - _ts(a["last_at"]) < timedelta(hours=6):
+            needs.append({"level": "info", "title": "CHAT REPLIED", "subject": a["label"],
+                          "detail": f"{a['project']} · harness chat", "ts": a["last_at"]})
     for meta in metas:
         status = meta.get("status")
         live = manager.runs.get(meta["run_id"])
@@ -212,45 +261,83 @@ def overview(manager: RunManager) -> dict:
         if title:
             detail = (f"stopped at {meta.get('tokens_used', 0):,} tokens (budget {meta.get('token_budget', 0):,})"
                       if status == "over_budget" else meta.get("prompt", "")[:90])
-            alerts.append({"level": "warn" if status != "error" else "error", "title": title,
-                           "subject": meta["project"], "detail": detail, "ts": meta.get("ended_at") or meta["started_at"]})
-    for a in actor_list:
-        if a["kind"] == "chat" and a["status"] == "waiting":
-            alerts.append({"level": "info", "title": "WAITING FOR YOU", "subject": a["label"],
-                           "detail": f"{a['project']} · replied {a['last_at'][11:16]} UTC", "ts": a["last_at"]})
+            needs.append({"level": "warn" if status != "error" else "error", "title": title,
+                          "subject": meta["project"], "detail": detail,
+                          "ts": meta.get("ended_at") or meta["started_at"]})
     if manager.active_count() >= 2:
-        alerts.append({"level": "warn", "title": "AT LIMIT", "subject": "2 / 2 running",
-                       "detail": "new launches wait until one finishes", "ts": now.isoformat(timespec="seconds")})
-    alerts.sort(key=lambda x: x["ts"], reverse=True)
+        needs.append({"level": "warn", "title": "AT LIMIT", "subject": "2 / 2 harness agents running",
+                      "detail": "new launches wait until one finishes", "ts": now.isoformat(timespec="seconds")})
+    needs.sort(key=lambda x: _ts(x["ts"]), reverse=True)
 
-    budget: dict[str, int] = {}
+    # Tokens today, by project: harness runs + Claude Code sessions.
+    by_project: dict[str, int] = {}
+    total = new = 0
     for meta in list_runs(500):
-        if datetime.fromisoformat(meta["started_at"]).astimezone().date() == today:
-            budget[meta["project"]] = budget.get(meta["project"], 0) + (meta.get("tokens_used") or 0)
-
-    notes = _notes()
-    link_count, linked = 0, set()
-    stems = {Path(r).stem.lower(): r for r in notes}
-    for rel, path in notes.items():
-        for target in WIKI_LINK.findall(path.read_text()):
-            if (t := stems.get(target.strip().lower())):
-                link_count += 1
-                linked.update({rel, t})
+        if _ts(meta["started_at"]).astimezone().date().isoformat() == today:
+            t = meta.get("tokens_used") or 0
+            by_project[meta["project"]] = by_project.get(meta["project"], 0) + t
+            total += t
+            new += t - ((meta.get("usage") or {}).get("cache_read_input_tokens") or 0)
+    for s in sessions.recent_sessions(hours=30, exclude=_harness_session_ids()):
+        t = s.tokens_by_day.get(today, 0)
+        if t:
+            name = sessions.main_project(s) or "other"
+            by_project[name] = by_project.get(name, 0) + t
+            total += t
+            new += s.new_tokens_by_day.get(today, 0)
 
     lanes_since = now - timedelta(minutes=30)
-    lanes = [{"actor": e["actor"], "ts": e["ts"], "action": e["action"]} for e in log
-             if datetime.fromisoformat(e["ts"]) >= lanes_since]
+    lanes = [{"actor": e["actor"], "ts": e["ts"], "action": e["action"]} for e in log if _ts(e["ts"]) >= lanes_since]
 
     return {
-        "system": _system(),
-        "actors": actor_list[:12],
-        "alerts": alerts[:12],
-        "budget": {"today": sum(budget.values()), "daily": DAILY_TOKEN_BUDGET,
-                   "by_project": sorted(budget.items(), key=lambda kv: kv[1], reverse=True)},
-        "vitals": {"notes": len(notes), "links": link_count, "unlinked": len(notes) - len(linked),
-                   "projects": len(discover_projects()), "chats": len(threads),
-                   "events_24h": len(log)},
+        "actors": actor_list[:14],
+        "needs_you": needs[:10],
+        "budget": {"today": total, "today_new": new,
+                   "by_project": sorted(by_project.items(), key=lambda kv: kv[1], reverse=True)},
         "lanes": lanes,
         "active": manager.active_count(),
-        "server_time": time.time(),
+        "notes": len(_notes()),
     }
+
+
+# ---------- Projects ----------
+
+_git_cache: dict[str, tuple[float, dict]] = {}
+
+
+def _git(path: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=path, capture_output=True, text=True, timeout=5).stdout.strip()
+
+
+def _git_info(path: Path) -> dict:
+    cached = _git_cache.get(str(path))
+    if cached and time.time() - cached[0] < 15:
+        return cached[1]
+    info: dict = {}
+    if (path / ".git").exists():
+        info["branch"] = _git(path, "rev-parse", "--abbrev-ref", "HEAD")
+        info["changes"] = len([l for l in _git(path, "status", "--porcelain").splitlines() if l.strip()])
+        last = _git(path, "log", "-1", "--format=%ct|%s")
+        if "|" in last:
+            ts, subject = last.split("|", 1)
+            info["last_commit_at"] = datetime.fromtimestamp(int(ts), timezone.utc).isoformat(timespec="seconds")
+            info["last_commit"] = subject[:80]
+    _git_cache[str(path)] = (time.time(), info)
+    return info
+
+
+def projects(manager: RunManager) -> list[dict]:
+    log = activity(manager)
+    last_activity: dict[str, str] = {}
+    for e in log:
+        last_activity[e["project"]] = e["ts"]
+    open_sessions: dict[str, int] = {}
+    for s in sessions.recent_sessions(hours=24, exclude=_harness_session_ids()):
+        if s.status() in ("working", "waiting") and (name := sessions.main_project(s)):
+            open_sessions[name] = open_sessions.get(name, 0) + 1
+    out = []
+    for p in discover_projects():
+        out.append({"name": p.name, "is_git": p.is_git, **_git_info(p.path),
+                    "last_activity": last_activity.get(p.name), "open_sessions": open_sessions.get(p.name, 0)})
+    out.sort(key=lambda r: max(r.get("last_activity") or "", r.get("last_commit_at") or ""), reverse=True)
+    return out

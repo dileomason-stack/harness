@@ -6,8 +6,8 @@ import { fmtTokens } from '../format'
 import { AccessLog } from './AccessLog'
 import { BrainSphere, type BrainHandle } from './BrainSphere'
 import { ACTION_COLOR } from './colors'
-import { ActorsPanel, AlertsPanel, BudgetPanel, LanesPanel, SystemPanel, VitalsPanel } from './Panels'
-import type { Graph, LogEntry, Overview } from './types'
+import { ActorsPanel, BudgetPanel, LanesPanel, NeedsYouPanel, ProjectsPanel } from './Panels'
+import type { Graph, LogEntry, Overview, ProjectRow } from './types'
 
 const get = <T,>(path: string) => () => fetch(path).then((r) => r.json() as Promise<T>)
 
@@ -27,6 +27,8 @@ export function MonitorPage({ onNavigate }: { onNavigate: (v: Nav) => void }) {
   const [graph] = usePolling(get<Graph>('/api/monitor/graph'), 60_000)
   const [overview] = usePolling(get<Overview>('/api/monitor/overview'), 2_000)
   const [log] = usePolling(get<LogEntry[]>('/api/monitor/activity'), 1_000)
+  const [projectRows] = usePolling(get<ProjectRow[]>('/api/monitor/projects'), 10_000)
+  const [toast, setToast] = useState<string | null>(null)
   const [lowPower, setLowPower] = useState(loadLowPower)
   const [actorFilter, setActorFilter] = useState<string | null>(null)
   const [fresh, setFresh] = useState<Set<string>>(new Set())
@@ -50,6 +52,13 @@ export function MonitorPage({ onNavigate }: { onNavigate: (v: Nav) => void }) {
   function replay() {
     const last = (log ?? []).slice(-16)
     last.forEach((e, i) => setTimeout(() => sphere.current?.fire(e), i * 220))
+  }
+
+  // Resume a Claude Code session in Terminal.
+  async function openSession(id: string) {
+    const res = await fetch(`/api/sessions/${id}/open`, { method: 'POST' }).then((r) => r.json()).catch(() => null)
+    setToast(res?.ok ? (res.working ? 'Opened in Terminal. Note: this session looks busy in another window.' : 'Opened in Terminal.') : 'Could not open that session.')
+    setTimeout(() => setToast(null), 4000)
   }
 
   const fileCount = useMemo(() => graph?.nodes.filter((n) => n.kind === 'file').length ?? 0, [graph])
@@ -81,7 +90,7 @@ export function MonitorPage({ onNavigate }: { onNavigate: (v: Nav) => void }) {
         </nav>
         <div className="ml-auto flex items-center gap-4 font-mono text-[11px] text-dim">
           <span>ACTIVE <span className="text-bright">{overview?.active ?? 0}/2</span></span>
-          <span>TOKENS <span className="text-bright">{fmtTokens(overview?.budget.today)}</span></span>
+          <span>NEW TOKENS <span className="text-bright">{fmtTokens(overview?.budget.today_new)}</span></span>
           <span className="text-bright">{clock.toLocaleTimeString(undefined, { hour12: false })}</span>
           <button onClick={() => setLowPower(!lowPower)} title={lowPower ? 'Low power on: no glow, lower resolution' : 'Switch to low power'}
             className={`rounded-md border px-1.5 py-0.5 ${lowPower ? 'border-[#ffb020]/50 text-[#ffb020]' : 'border-line text-dim hover:text-bright'}`}>
@@ -94,11 +103,10 @@ export function MonitorPage({ onNavigate }: { onNavigate: (v: Nav) => void }) {
         {/* Left: status */}
         <aside className="w-[290px] shrink-0 space-y-3 overflow-y-auto pr-1">
           {overview && <>
-            <SystemPanel s={overview.system} />
-            <ActorsPanel actors={actors} onOpen={(a) => setActorFilter(actorFilter === a.id ? null : a.id)} />
-            <AlertsPanel alerts={overview.alerts} />
+            <NeedsYouPanel items={overview.needs_you} onOpen={openSession} />
+            <ActorsPanel actors={actors} selected={actorFilter} onOpen={openSession}
+              onSelect={(a) => setActorFilter(actorFilter === a.id ? null : a.id)} />
             <BudgetPanel b={overview.budget} />
-            <VitalsPanel v={overview.vitals} files={fileCount} />
             <LanesPanel lanes={overview.lanes} actors={actors} />
           </>}
         </aside>
@@ -109,27 +117,37 @@ export function MonitorPage({ onNavigate }: { onNavigate: (v: Nav) => void }) {
           <div className="pointer-events-none absolute left-4 top-3 font-mono">
             <div className="text-[10px] tracking-[0.25em] text-cyan">NEURAL MAP</div>
             <div className="mt-0.5 text-[10px] text-dim">
-              {overview?.vitals.projects ?? '–'} projects · {fileCount} files · {fmtTokens(lines)} lines · {overview?.vitals.notes ?? '–'} notes
+              {projectRows?.length ?? '–'} projects · {fileCount} files · {fmtTokens(lines)} lines · {overview?.notes ?? '–'} notes
             </div>
           </div>
           <button onClick={replay} className="absolute right-3 top-3 flex items-center gap-1 rounded-md border border-line bg-black/40 px-2 py-1 font-mono text-[10px] text-dim backdrop-blur hover:text-cyan">
             <Play className="size-3" /> REPLAY
           </button>
+          <div className="pointer-events-none absolute right-4 top-11 font-mono text-[9px] text-dim/70">drag to rotate · scroll to zoom</div>
           <div className="pointer-events-none absolute bottom-3 left-4 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[9px] text-dim">
-            <span><span className="text-cyan">●</span> code (1 dot ≈ 20 lines)</span>
+            <span><span className="text-cyan">●</span> code (1 dot ≈ 12 lines)</span>
             <span><span className="text-[#bff7ff]">●</span> brain notes</span>
-            <span>■ chats & agents</span>
+            <span>■ sessions & agents</span>
             {(['READ', 'SEARCH', 'WRITE', 'LOAD'] as const).map((a) => (
               <span key={a}><span style={{ color: ACTION_COLOR[a] }}>━</span> {a.toLowerCase()}</span>
             ))}
           </div>
-          <div className="pointer-events-none absolute bottom-3 right-4 font-mono text-[9px] text-dim/70">drag to rotate · scroll to zoom</div>
         </main>
 
-        {/* Right: access log */}
-        <aside className="w-[400px] shrink-0">
-          <AccessLog entries={log ?? []} fresh={fresh} actor={actorFilter} setActor={setActorFilter} />
+        {/* Right: projects + access log */}
+        <aside className="flex w-[400px] shrink-0 flex-col gap-3">
+          <div className="max-h-[38%] shrink-0 overflow-y-auto">
+            <ProjectsPanel rows={projectRows ?? []} />
+          </div>
+          <div className="min-h-0 flex-1">
+            <AccessLog entries={log ?? []} fresh={fresh} actor={actorFilter} setActor={setActorFilter} />
+          </div>
         </aside>
+        {toast && (
+          <div className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-cyan/40 bg-panel px-4 py-2 font-mono text-xs text-cyan shadow-lg">
+            {toast}
+          </div>
+        )}
       </div>
     </div>
   )

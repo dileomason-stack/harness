@@ -289,6 +289,22 @@ def monitor_overview():
     return monitor.overview(manager)
 
 
+@app.get("/api/monitor/projects")
+def monitor_projects():
+    return monitor.projects(manager)
+
+
+@app.post("/api/sessions/{session_id}/open")
+def open_session(session_id: str):
+    """Resume a Claude Code session in a new Terminal window."""
+    from . import sessions
+    s = sessions.find(session_id)
+    if s is None:
+        raise HTTPException(404, "No such Claude Code session.")
+    sessions.open_in_terminal(s)
+    return {"ok": True, "working": s.status() == "working"}
+
+
 # The built dashboard (dashboard/dist) is served at "/" once it exists.
 _dist = HARNESS_ROOT / "dashboard" / "dist"
 if _dist.exists():

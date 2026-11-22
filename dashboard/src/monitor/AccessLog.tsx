@@ -80,7 +80,8 @@ export function AccessLog({ entries, fresh, actor, setActor }: {
           const day = d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
           const header = day !== lastDay ? (lastDay = day) : null
           const Icon = ACTION_ICON[e.action] ?? Wrench
-          const [name, folder] = splitTarget(e.target)
+          // Only file actions split into file name + folder; commands and searches show as-is.
+          const [name, folder] = ['READ', 'WRITE', 'LOAD'].includes(e.action) ? splitTarget(e.target) : [e.target, '']
           const color = actorColor(e.actor)
           return (
             <li key={e.id}>
