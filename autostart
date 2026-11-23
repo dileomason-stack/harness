@@ -1,0 +1,56 @@
+#!/bin/zsh
+# Start the dashboard automatically when you log in (and restart it if it crashes).
+#   ./autostart on      turn it on (starts it now too)
+#   ./autostart off     turn it off (stops it now too)
+#   ./autostart status  is it on? is it running?
+# Uses macOS launchd: the settings file lives at ~/Library/LaunchAgents/com.harness.dashboard.plist
+set -e
+cd "$(dirname "$0")"
+LABEL=com.harness.dashboard
+PLIST=~/Library/LaunchAgents/$LABEL.plist
+LOG="$PWD/workspace/logs/dashboard.log"
+TARGET="gui/$(id -u)"
+
+case "${1:-status}" in
+  on)
+    mkdir -p ~/Library/LaunchAgents "$(dirname "$LOG")"
+    cat > "$PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key>
+  <array><string>$PWD/start</string><string>--no-open</string></array>
+  <key>WorkingDirectory</key><string>$PWD</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <!-- launchd starts programs with a bare PATH; this one finds node, npm, claude and ollama -->
+    <key>PATH</key><string>$HOME/.local/bin:$HOME/.npm-global/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>$LOG</string>
+  <key>StandardErrorPath</key><string>$LOG</string>
+</dict>
+</plist>
+EOF
+    launchctl bootout "$TARGET/$LABEL" 2>/dev/null || true
+    launchctl bootstrap "$TARGET" "$PLIST"
+    echo "Auto-start is ON. Dashboard: http://localhost:8787   (log: workspace/logs/dashboard.log)"
+    ;;
+  off)
+    launchctl bootout "$TARGET/$LABEL" 2>/dev/null || true
+    rm -f "$PLIST"
+    echo "Auto-start is OFF and the dashboard is stopped. Use ./start to run it by hand."
+    ;;
+  restart)
+    launchctl kickstart -k "$TARGET/$LABEL" && echo "Restarted (picks up new code)."
+    ;;
+  status)
+    if [ -f "$PLIST" ]; then echo "Auto-start: ON"; else echo "Auto-start: OFF"; fi
+    if curl -s -o /dev/null http://127.0.0.1:8787/api/projects; then echo "Dashboard: running at http://localhost:8787"; else echo "Dashboard: not running"; fi
+    ;;
+  *) echo "Usage: ./autostart on | off | restart | status"; exit 1 ;;
+esac

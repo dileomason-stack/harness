@@ -8,6 +8,7 @@ Agents run through the official Claude Code CLI in headless mode (`claude -p`) o
 
 ```bash
 ./start          # builds the page, starts the server, opens http://127.0.0.1:8787
+./autostart on   # or: start it automatically at login (launchd); off | restart | status
 ```
 
 Launch agents, watch each one live (steps, tools, token meter), stop them, and open any past run.
