@@ -120,7 +120,11 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
         {/* Right: projects + access log */}
         <aside className="flex w-[400px] shrink-0 flex-col gap-3">
           <div className="max-h-[38%] shrink-0 overflow-y-auto">
-            <ProjectsPanel rows={projectRows ?? []} />
+            <ProjectsPanel rows={projectRows ?? []} onReleaseCheck={async (name) => {
+              const res = await fetch('/api/agents/release-check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project: name }) })
+              setToast(res.ok ? `Release check started for ${name}. Results land in Brain → Release checks.` : (await res.json().catch(() => ({}))).detail ?? 'Could not start it.')
+              setTimeout(() => setToast(null), 5000)
+            }} />
           </div>
           <div className="min-h-0 flex-1">
             <AccessLog entries={log ?? []} fresh={fresh} actor={actorFilter} setActor={setActorFilter} />

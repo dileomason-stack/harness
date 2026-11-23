@@ -12,8 +12,8 @@ interface NoteRow { path: string; title: string; folder: string; updated: string
 interface Suggestion { id: string; note: string; mode: 'append' | 'replace'; content: string; reason: string; source: string; created_at: string }
 interface NoteDetail { path: string; title: string; content: string; links: string[]; backlinks: string[]; pending: Suggestion[] }
 
-const FOLDER_ORDER = ['.', 'daily', 'projects', 'notes', 'chats', 'sessions']
-const FOLDER_LABEL: Record<string, string> = { '.': 'Core', projects: 'Projects', sessions: 'Session summaries', chats: 'Chats (Ask + saved)', daily: 'Daily reviews', notes: 'Notes' }
+const FOLDER_ORDER = ['.', 'daily', 'projects', 'releases', 'notes', 'chats', 'sessions']
+const FOLDER_LABEL: Record<string, string> = { '.': 'Core', projects: 'Projects', sessions: 'Session summaries', chats: 'Chats (Ask + saved)', daily: 'Daily reviews', notes: 'Notes', releases: 'Release checks' }
 
 const get = <T,>(path: string) => () => fetch(path).then((r) => r.json() as Promise<T>)
 
@@ -72,7 +72,7 @@ export function BrainPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
   const groups = useMemo(() => {
     const g = new Map<string, NoteRow[]>()
     for (const n of notes ?? []) g.set(n.folder, [...(g.get(n.folder) ?? []), n])
-    for (const [k, list] of g) g.set(k, k === 'sessions' || k === 'chats' || k === 'daily' ? [...list].sort((a, b) => b.updated.localeCompare(a.updated)) : list)
+    for (const [k, list] of g) g.set(k, k === 'sessions' || k === 'chats' || k === 'daily' || k === 'releases' ? [...list].sort((a, b) => b.updated.localeCompare(a.updated)) : list)
     return [...g.entries()].sort((a, b) => {
       const ia = FOLDER_ORDER.indexOf(a[0]), ib = FOLDER_ORDER.indexOf(b[0])
       return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)

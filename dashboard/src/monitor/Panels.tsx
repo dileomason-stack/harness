@@ -67,12 +67,12 @@ export function NeedsYouPanel({ items, onOpen, onChange }: { items: Alert[]; onO
   )
 }
 
-export function ProjectsPanel({ rows }: { rows: ProjectRow[] }) {
+export function ProjectsPanel({ rows, onReleaseCheck }: { rows: ProjectRow[]; onReleaseCheck: (name: string) => void }) {
   return (
     <Panel title="Projects" icon={<FolderGit2 className="size-3" />} right={`${rows.length}`}>
       <div className="space-y-1">
         {rows.map((p) => (
-          <div key={p.name} className="rounded-lg px-2 py-1.5 hover:bg-white/[0.03]">
+          <div key={p.name} className="group rounded-lg px-2 py-1.5 hover:bg-white/[0.03]">
             <div className="flex items-center gap-2">
               <span className="truncate text-xs font-semibold text-bright">{p.name}</span>
               {p.open_sessions > 0 && (
@@ -89,6 +89,12 @@ export function ProjectsPanel({ rows }: { rows: ProjectRow[] }) {
               <span className="ml-auto shrink-0">{p.last_activity ? `active ${timeAgo(p.last_activity)}` : p.last_commit_at ? `commit ${timeAgo(p.last_commit_at)}` : ''}</span>
             </div>
             {p.last_commit && <div className="truncate text-[10px] text-dim/70">↳ {p.last_commit}</div>}
+            {p.is_git && (
+              <button onClick={() => onReleaseCheck(p.name)} title="Before an App Store update: what to update besides the code (screenshots, listing, What's New)"
+                className="mt-1 hidden rounded border border-line px-1.5 py-0.5 font-mono text-[9px] text-dim hover:border-cyan/40 hover:text-cyan group-hover:inline-block">
+                Release check
+              </button>
+            )}
           </div>
         ))}
       </div>

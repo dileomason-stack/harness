@@ -432,6 +432,30 @@ def review_change(cid: str):
     return {"run_id": live.run_id}
 
 
+# ---------- Release checker ----------
+
+from . import release  # noqa: E402
+
+manager.on_finish.append(release.save)
+
+
+class ReleaseRequest(BaseModel):
+    project: str
+
+
+@app.post("/api/agents/release-check")
+def release_check(req: ReleaseRequest):
+    try:
+        cfg = release.config(req.project)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    try:
+        live = manager.start(cfg)
+    except TooManyRuns as e:
+        raise HTTPException(429, str(e))
+    return {"run_id": live.run_id}
+
+
 # ---------- Brain gardener (learning) ----------
 
 from . import gardener  # noqa: E402
