@@ -20,6 +20,8 @@ export interface RunMeta {
   duration_ms?: number
   api_equivalent_usd?: number
   result?: string
+  route?: { label: string; reason: string; choice: string; provider: string; model: string } | null
+  provider?: string
 }
 
 export type ResultItem = {

@@ -77,6 +77,11 @@ class RunConfig:
     json_schema: dict | None = None       # ask for a structured (JSON) answer in this shape
     change_id: str | None = None          # safe editing: the change (branch + copy) this run works in
     review_of: str | None = None          # the change this run is reviewing
+    # Other models (see providers.py / router.py): who answers, and what they need to know.
+    provider: str = "claude"              # claude | ollama | gemini
+    history: list = field(default_factory=list)  # earlier (question, answer) pairs, for non-Claude models
+    private: bool = False
+    route: dict | None = None             # the router's choice + reason, shown in the dashboard
 
 
 EDIT_GUIDE = """
@@ -155,8 +160,45 @@ def _write_meta(run_dir, meta: dict) -> None:
     (run_dir / "meta.json").write_text(json.dumps(meta, indent=2))
 
 
+def run_text_model(cfg: RunConfig) -> Iterator[dict]:
+    """A run answered by Ollama or Gemini: same files and events as a Claude run."""
+    from . import providers
+
+    run_id = _new_run_id(cfg.project)
+    run_dir = RUNS_DIR / run_id
+    run_dir.mkdir(parents=True)
+    meta = {"run_id": run_id, "project": cfg.project.name, "project_path": str(cfg.project.path),
+            "prompt": cfg.prompt, "model": cfg.model, "provider": cfg.provider, "profile": "text",
+            "max_turns": 1, "brain_chars": 0, "brain_notes": [], "session_id": None, "thread_id": cfg.thread_id,
+            "route": cfg.route, "started_at": _now(), "status": "running", "token_budget": cfg.token_budget}
+    _write_meta(run_dir, meta)
+    yield {"type": "harness_start", "run_id": run_id, "meta": meta}
+    result = None
+    try:
+        with open(run_dir / "events.jsonl", "w") as log:
+            for event in providers.run(cfg.provider, cfg.prompt, cfg.history, cfg.private):
+                event["harness_ts"] = _now_precise()
+                log.write(json.dumps(event) + "\n")
+                if event["type"] == "result":
+                    result = event
+                yield event
+        status = "done"
+    except Exception as e:  # model not running, bad key, network...
+        (run_dir / "stderr.log").write_text(str(e))
+        yield {"type": "assistant", "message": {"id": f"err-{run_id}", "content": [{"type": "text", "text": f"⚠️ {e}"}]}}
+        status = "error"
+    usage = (result or {}).get("usage") or {}
+    meta.update(status=status, ended_at=_now(), num_turns=1, duration_ms=(result or {}).get("duration_ms"),
+                tokens_used=usage.get("input_tokens", 0) + usage.get("output_tokens", 0), usage=usage,
+                api_equivalent_usd=0.0, result=(result or {}).get("result"))
+    _write_meta(run_dir, meta)
+
+
 def run_agent(cfg: RunConfig) -> Iterator[dict]:
     """Start an agent and yield each event as it happens."""
+    if cfg.provider != "claude":
+        yield from run_text_model(cfg)
+        return
     if cfg.profile not in PROFILES:
         raise ValueError(f"Unknown profile {cfg.profile!r}. Options: {', '.join(PROFILES)}")
 
@@ -185,6 +227,8 @@ def run_agent(cfg: RunConfig) -> Iterator[dict]:
         "thread_id": cfg.thread_id,
         "change_id": cfg.change_id,
         "review_of": cfg.review_of,
+        "provider": "claude",
+        "route": cfg.route,
         "resumed": cfg.resume,
         "started_at": _now(),
         "status": "running",

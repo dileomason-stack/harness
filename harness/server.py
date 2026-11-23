@@ -34,6 +34,7 @@ from .config import HARNESS_ROOT
 from .manager import MAX_CONCURRENT, RunManager, TooManyRuns, load_items, read_meta
 from .projects import Project, discover_projects, get_project
 from .runner import PROFILES, RunConfig, list_runs
+from . import providers, router
 from .threads import Thread, list_threads, load_thread, new_thread, record_turn, turn_config
 
 app = FastAPI(title="Harness")
@@ -75,6 +76,12 @@ def projects():
 @app.get("/api/runs")
 def runs(limit: int = 50):
     return [_run_summary(m) for m in list_runs(limit)]
+
+
+@app.get("/api/models")
+def models_status():
+    """Which models are set up: Claude always; Local (Ollama) and Gemini when installed / keyed."""
+    return providers.status()
 
 
 @app.get("/api/options")
@@ -203,6 +210,7 @@ class NewThreadRequest(BaseModel):
     project: str
     message: str = Field(min_length=1, max_length=50_000)
     files: list[str] = []
+    private: bool = False
     model: str = "sonnet"
     max_turns: int = Field(15, ge=1, le=100)
     token_budget: int = Field(150_000, ge=5_000, le=2_000_000)
@@ -211,6 +219,7 @@ class NewThreadRequest(BaseModel):
 class MessageRequest(BaseModel):
     message: str = Field(min_length=1, max_length=50_000)
     files: list[str] = []
+    private: bool = False
     model: str | None = None
     max_turns: int = Field(15, ge=1, le=100)
     token_budget: int = Field(150_000, ge=5_000, le=2_000_000)
@@ -249,12 +258,44 @@ def _get_thread(thread_id: str) -> Thread:
     return thread
 
 
-def _send(thread: Thread, message: str, model: str | None, max_turns: int, token_budget: int) -> str:
+def _history(thread: Thread) -> list[tuple[str, str]]:
+    pairs = []
+    for run_id in thread.run_ids:
+        m = read_meta(run_id) or {}
+        if m.get("prompt") and m.get("result"):
+            pairs.append((m["prompt"], m["result"]))
+    return pairs
+
+
+def _send(thread: Thread, message: str, model: str | None, max_turns: int, token_budget: int,
+          files: bool = False, private: bool = False) -> str:
     model = model or thread.model
-    if model not in MODELS:
-        raise HTTPException(400, f"Model must be one of {MODELS}")
+    allowed = router.CHOICES if thread.project == "Ask" else MODELS
+    if model not in allowed:
+        raise HTTPException(400, f"Model must be one of {allowed}")
     if _running_run(thread):
-        raise HTTPException(409, "Claude is still replying in this chat. Wait or stop it first.")
+        raise HTTPException(409, "Still replying in this chat. Wait or stop it first.")
+    if thread.project == "Ask":
+        route = router.decide(message, model, files=files, private=private)
+        info = {"choice": model, "provider": route.provider, "model": route.model, "label": route.label, "reason": route.reason}
+        if route.provider != "claude":
+            cfg = RunConfig(get_project("Ask"), message, model=route.label.lower(), provider=route.provider,
+                            history=_history(thread), private=private, thread_id=thread.thread_id, route=info)
+        else:
+            # Catch Claude up on answers other models gave in this chat (its own memory only has its turns).
+            others = [(q, a) for rid, (q, a) in zip(thread.run_ids, _history(thread))
+                      if (read_meta(rid) or {}).get("provider", "claude") != "claude"]
+            if others:
+                recap = "\n".join(f"Q: {q[:500]}\nA: {a[:800]}" for q, a in others[-4:])
+                message = f"(Earlier in this chat, answered by another model:\n{recap})\n\n{message}"
+            cfg = turn_config(thread, message, route.model, max_turns=max_turns, token_budget=token_budget)
+            cfg.route = info
+        try:
+            live = manager.start(cfg)
+        except TooManyRuns as e:
+            raise HTTPException(429, str(e))
+        record_turn(thread, live.run_id, model)
+        return live.run_id
     cfg = turn_config(thread, message, model, max_turns=max_turns, token_budget=token_budget)
     try:
         live = manager.start(cfg)
@@ -277,7 +318,8 @@ def start_thread(req: NewThreadRequest):
         raise HTTPException(400, str(e))
     thread = new_thread(project, req.message, req.model, profile="ask" if project.name == "Ask" else "read")
     try:
-        run_id = _send(thread, _with_files(req.message, req.files), req.model, req.max_turns, req.token_budget)
+        run_id = _send(thread, _with_files(req.message, req.files), req.model, req.max_turns, req.token_budget,
+                       files=bool(req.files), private=req.private)
     except HTTPException:
         thread.path.unlink(missing_ok=True)  # don't leave an empty chat behind
         raise
@@ -299,7 +341,8 @@ def get_thread(thread_id: str):
 @app.post("/api/threads/{thread_id}/messages")
 def send_message(thread_id: str, req: MessageRequest):
     thread = _get_thread(thread_id)
-    return {"run_id": _send(thread, _with_files(req.message, req.files), req.model, req.max_turns, req.token_budget)}
+    return {"run_id": _send(thread, _with_files(req.message, req.files), req.model, req.max_turns, req.token_budget,
+                            files=bool(req.files), private=req.private)}
 
 
 @app.post("/api/threads/{thread_id}/stop")
