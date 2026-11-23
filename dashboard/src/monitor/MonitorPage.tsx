@@ -72,6 +72,7 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
     <div className="monitor flex h-full flex-col font-sans">
       <TopBar active="monitor" subtitle="BRAIN MONITOR" onNavigate={onNavigate}>
         <span>ACTIVE <span className="text-bright">{overview?.active ?? 0}/2</span></span>
+        <span>WEEK <span className="text-bright">{overview?.plan?.week ? `${Math.round(overview.plan.week.used * 100)}%` : '–'}</span></span>
         <span>NEW TOKENS <span className="text-bright">{fmtTokens(overview?.budget.today_new)}</span></span>
         <span className="text-bright">{clock.toLocaleTimeString(undefined, { hour12: false })}</span>
         <button onClick={() => setLowPower(!lowPower)} title={lowPower ? 'Low power on: no glow, lower resolution' : 'Switch to low power'}
@@ -86,10 +87,11 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
           {overview && <>
             <ReviewPanel onOpenNote={(note) => { try { localStorage.setItem('brainOpen', note) } catch { /* ignore */ } onNavigate('brain') }} />
             <NeedsYouPanel items={overview.needs_you} onOpen={openSession}
-              onChange={(id) => { try { localStorage.setItem('changeOpen', id) } catch { /* ignore */ } onNavigate('changes') }} />
+              onChange={(id) => { try { localStorage.setItem('changeOpen', id) } catch { /* ignore */ } onNavigate('changes') }}
+              onQueue={() => onNavigate('queue')} />
             <ActorsPanel actors={actors} selected={actorFilter} onOpen={openSession}
               onSelect={(a) => setActorFilter(actorFilter === a.id ? null : a.id)} />
-            <BudgetPanel b={overview.budget} />
+            <BudgetPanel b={overview.budget} plan={overview.plan} />
             <LanesPanel lanes={overview.lanes} actors={actors} />
           </>}
         </aside>

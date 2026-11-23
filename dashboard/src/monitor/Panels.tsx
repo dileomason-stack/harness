@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { useEffect as useEffectR, useState as useStateR } from 'react'
 import { Loader2 as Spin, Newspaper, Play as PlayIcon } from 'lucide-react'
 import { Markdown } from '../components/bits'
+import { PlanBar } from './QueuePage'
 import { fmtTokens, timeAgo } from '../format'
 import { ACTION_COLOR, actorColor } from './colors'
 import type { Actor, Alert, Overview, ProjectRow } from './types'
@@ -44,7 +45,7 @@ const LEVEL_STYLE: Record<Alert['level'], string> = {
   error: 'border-[#ff6b6b]/40 text-[#ff6b6b]',
 }
 
-export function NeedsYouPanel({ items, onOpen, onChange }: { items: Alert[]; onOpen: (sessionId: string) => void; onChange: (id: string) => void }) {
+export function NeedsYouPanel({ items, onOpen, onChange, onQueue }: { items: Alert[]; onOpen: (sessionId: string) => void; onChange: (id: string) => void; onQueue: () => void }) {
   return (
     <Panel title="Needs you" icon={<BellRing className="size-3" />}
       right={items.length ? <span className="rounded-full bg-[#4ade80] px-1.5 font-mono text-[9px] text-black">{items.length}</span> : 'nothing'}>
@@ -57,6 +58,7 @@ export function NeedsYouPanel({ items, onOpen, onChange }: { items: Alert[]; onO
               <span className="ml-auto font-normal text-dim">{timeAgo(it.ts)}</span>
               {it.open && <OpenButton onClick={() => onOpen(it.open!)} />}
               {it.change && <OpenButton label="Review" onClick={() => onChange(it.change!)} />}
+              {it.queue && <OpenButton label="Queue" onClick={onQueue} />}
             </div>
             <div className="truncate text-[11px] font-medium text-bright">{it.subject}</div>
             <div className="truncate text-[10px] text-dim">{it.detail}</div>
@@ -154,10 +156,16 @@ export function ActorsPanel({ actors, selected, onSelect, onOpen }: {
   )
 }
 
-export function BudgetPanel({ b }: { b: Overview['budget'] }) {
+export function BudgetPanel({ b, plan }: { b: Overview['budget']; plan?: Overview['plan'] }) {
   const max = Math.max(1, ...b.by_project.map(([, v]) => v))
   return (
-    <Panel title="Tokens" icon={<Gauge className="size-3" />} right="today">
+    <Panel title="Usage" icon={<Gauge className="size-3" />} right="today">
+      {plan?.week && (
+        <div className="mb-3 space-y-2 border-b border-line pb-3">
+          <PlanBar label="Plan · this week" w={plan.week} />
+          {plan.five_hour && <PlanBar label="Plan · 5 hours" w={plan.five_hour} />}
+        </div>
+      )}
       <div className="flex items-baseline gap-3">
         <div>
           <div className="font-mono text-xl font-semibold text-bright">{fmtTokens(b.today_new)}</div>

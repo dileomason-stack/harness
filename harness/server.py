@@ -456,6 +456,68 @@ def release_check(req: ReleaseRequest):
     return {"run_id": live.run_id}
 
 
+# ---------- Plan usage + end-of-week queue ----------
+
+from . import endweek, plan  # noqa: E402
+
+plan.keep_fresh()
+manager.on_finish.append(endweek.finish)
+
+
+class QueueAdd(BaseModel):
+    project: str
+    prompt: str = Field(min_length=1, max_length=20_000)
+    kind: str = "report"
+    model: str = "opus"
+    title: str = ""
+    source: str = "you"
+
+
+@app.get("/api/plan")
+def plan_usage(refresh: bool = False):
+    plan.last_viewed = __import__("time").time()
+    return plan.current(refresh_if_stale=refresh)
+
+
+@app.get("/api/queue")
+def queue_list():
+    return {"items": endweek.items(), "state": endweek.state(), "offer": endweek.offer(),
+            "suggestions": endweek.suggestions(), "stop_at": endweek.STOP_AT}
+
+
+@app.post("/api/queue")
+def queue_add(req: QueueAdd):
+    if req.model not in MODELS:
+        raise HTTPException(400, f"Model must be one of {MODELS}")
+    try:
+        return endweek.add(req.project, req.prompt, req.kind, req.model, req.title, req.source)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/queue/{qid}")
+def queue_remove(qid: str):
+    try:
+        endweek.remove(qid)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.post("/api/queue/start")
+def queue_start():
+    if not any(i["status"] == "queued" for i in endweek.items()):
+        raise HTTPException(400, "The queue is empty.")
+    endweek.start(manager)
+    return endweek.state()
+
+
+@app.post("/api/queue/stop")
+def queue_stop():
+    endweek.stop()
+    return endweek.state()
+
+
 # ---------- Brain gardener (learning) ----------
 
 from . import gardener  # noqa: E402

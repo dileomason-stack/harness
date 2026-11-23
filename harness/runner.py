@@ -212,6 +212,7 @@ def run_agent(cfg: RunConfig) -> Iterator[dict]:
     yield {"type": "harness_start", "run_id": run_id, "meta": meta}
 
     result: dict | None = None
+    rate_limit: dict | None = None  # your plan's usage windows, as Claude Code reports them
     stopped = False
     over_budget = False
     tokens_used = 0
@@ -232,6 +233,8 @@ def run_agent(cfg: RunConfig) -> Iterator[dict]:
                 log.flush()
                 if event.get("type") == "result":
                     result = event
+                if event.get("type") == "rate_limit_event":
+                    rate_limit = event.get("rate_limit_info") | {"as_of": event["harness_ts"]}
                 yield event
 
                 # Token budget: add up each model call once (one call can arrive as several events).
@@ -287,6 +290,7 @@ def run_agent(cfg: RunConfig) -> Iterator[dict]:
             usage=(result or {}).get("usage"),
             result=(result or {}).get("result"),
             structured_output=(result or {}).get("structured_output"),
+            rate_limit=rate_limit,
         )
         _write_meta(run_dir, meta)
 

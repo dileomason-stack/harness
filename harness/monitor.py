@@ -15,7 +15,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import sessions, usage
+from . import plan, sessions, usage
 from .config import BRAIN_DIR, PROJECTS_DIR
 from .manager import RunManager, load_items, read_meta
 from .projects import discover_projects
@@ -273,6 +273,12 @@ def overview(manager: RunManager) -> dict:
             needs.append({"level": "warn" if status != "error" else "error", "title": title,
                           "subject": meta["project"], "detail": detail,
                           "ts": meta.get("ended_at") or meta["started_at"]})
+    from . import endweek  # here to avoid a circular import
+    if (o := endweek.offer()):
+        needs.append({"level": "info", "title": "USE IT OR LOSE IT",
+                      "subject": f"{o['unused']:.0%} of this week's Claude usage is unused",
+                      "detail": f"resets in {o['hours_left']:.0f}h · {o['queued']} job(s) queued · open Queue to run them",
+                      "ts": now.isoformat(timespec="seconds"), "queue": True})
     from . import changes  # here to avoid a circular import
     for c in changes.list_changes():
         if c["status"] == "ready":
@@ -309,6 +315,7 @@ def overview(manager: RunManager) -> dict:
     return {
         "actors": actor_list[:14],
         "needs_you": needs[:10],
+        "plan": plan.current(),
         "budget": {"today": total, "today_new": new, **usage.summary(),
                    "by_project": sorted(by_project.items(), key=lambda kv: kv[1], reverse=True)},
         "lanes": lanes,

@@ -56,6 +56,7 @@ export interface Alert {
   ts: string
   open?: string // a Claude Code session id that can be resumed
   change?: string // a change waiting for review
+  queue?: boolean // the end-of-week offer
 }
 
 export interface ProjectRow {
@@ -79,4 +80,5 @@ export interface Overview {
   lanes: { actor: string; ts: string; action: Action }[]
   active: number
   notes: number
+  plan?: { as_of: string; week?: { used: number; resets_at: string }; five_hour?: { used: number; resets_at: string } } | null
 }

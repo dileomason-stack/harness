@@ -10,6 +10,7 @@ import { fmtTokens, greeting } from './format'
 import { AskPage } from './monitor/AskPage'
 import { BrainPage } from './monitor/BrainPage'
 import { ChangesPage } from './monitor/ChangesPage'
+import { QueuePage } from './monitor/QueuePage'
 import { MonitorPage } from './monitor/MonitorPage'
 
 const RECENT_MS = 2 * 60 * 60 * 1000 // cards stay on the board for 2 hours unless hidden
@@ -57,6 +58,7 @@ export default function App() {
   if (view === 'ask') return <AskPage onNavigate={setView} />
   if (view === 'brain') return <BrainPage onNavigate={setView} />
   if (view === 'changes') return <ChangesPage onNavigate={setView} />
+  if (view === 'queue') return <QueuePage onNavigate={setView} />
 
   return (
     <div className="flex h-full">

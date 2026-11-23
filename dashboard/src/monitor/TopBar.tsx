@@ -1,14 +1,15 @@
 // The dark top bar shared by Monitor, Ask and Brain.
-import { Brain, GitBranch, History, LayoutDashboard, MessageSquare, Network } from 'lucide-react'
+import { Brain, GitBranch, History, Hourglass, LayoutDashboard, MessageSquare, Network } from 'lucide-react'
 import type { ReactNode } from 'react'
 
-export type Page = 'monitor' | 'ask' | 'brain' | 'changes' | 'agents' | 'history'
+export type Page = 'monitor' | 'ask' | 'brain' | 'changes' | 'queue' | 'agents' | 'history'
 
 const TABS: { id: Page; label: string; icon: typeof Brain }[] = [
   { id: 'monitor', label: 'Monitor', icon: Network },
   { id: 'ask', label: 'Ask', icon: MessageSquare },
   { id: 'brain', label: 'Brain', icon: Brain },
   { id: 'changes', label: 'Changes', icon: GitBranch },
+  { id: 'queue', label: 'Queue', icon: Hourglass },
   { id: 'agents', label: 'Agents', icon: LayoutDashboard },
   { id: 'history', label: 'History', icon: History },
 ]
