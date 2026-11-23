@@ -2,6 +2,7 @@
 # Start the dashboard automatically when you log in (and restart it if it crashes).
 #   ./autostart on      turn it on (starts it now too)
 #   ./autostart off     turn it off (stops it now too)
+#   ./autostart restart pick up new code (waits if a job is running; --force to skip)
 #   ./autostart status  is it on? is it running?
 # Uses macOS launchd: the settings file lives at ~/Library/LaunchAgents/com.harness.dashboard.plist
 set -e
@@ -46,6 +47,11 @@ EOF
     echo "Auto-start is OFF and the dashboard is stopped. Use ./start to run it by hand."
     ;;
   restart)
+    # Restarting stops anything running (a review, an Ask reply), so wait unless told otherwise.
+    active=$(curl -s http://127.0.0.1:8787/api/stats | sed -n 's/.*"active": *\([0-9]*\).*/\1/p')
+    if [ "${active:-0}" -gt 0 ] && [ "$2" != "--force" ]; then
+      echo "$active job(s) running right now. Try again when they finish, or: ./autostart restart --force"; exit 1
+    fi
     launchctl kickstart -k "$TARGET/$LABEL" && echo "Restarted (picks up new code)."
     ;;
   status)

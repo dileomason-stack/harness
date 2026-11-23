@@ -615,6 +615,33 @@ def get_review():
         data["running"] = bool(live and not live.done)
     return data
 
+# ---------- Schedules: daily review each morning, gardener weekly ----------
+
+from . import schedule  # noqa: E402
+
+schedule.keep_running(manager)
+
+
+class ScheduleChange(BaseModel):
+    on: bool | None = None
+    time: str | None = None
+    day: str | None = None
+
+
+@app.get("/api/schedule")
+def schedule_get():
+    return {"settings": schedule.settings(), "next": schedule.next_runs()}
+
+
+@app.post("/api/schedule/{job}")
+def schedule_set(job: str, change: ScheduleChange):
+    try:
+        schedule.update(job, change.model_dump(exclude_none=True))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return schedule_get()
+
+
 # Lifetime token ledger: refreshed in the background every minute.
 from . import usage  # noqa: E402
 

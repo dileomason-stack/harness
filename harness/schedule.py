@@ -1,0 +1,129 @@
+"""Schedules: run agents on a timer, so their results are waiting for you.
+
+  - Daily review: every day at a set time (default 8:00 AM). If the Mac was asleep then, it runs as soon
+    as the Mac wakes up that day. It won't run twice in one day (a review you started by hand counts).
+  - Brain gardener: once a week (default Sunday 9:00 AM). If that time was missed, it runs at the next
+    chance, as long as it hasn't run since.
+Both are skipped while your 5-hour plan window is nearly used up (they try again later).
+Settings live in workspace/settings.json under "schedule"; change them from the dashboard or the API.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from datetime import datetime, timedelta
+
+from . import gardener, plan, review
+from .config import HARNESS_ROOT
+from .runner import list_runs
+
+SETTINGS = HARNESS_ROOT / "workspace" / "settings.json"
+DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+DEFAULTS = {"daily_review": {"on": True, "time": "08:00"},
+            "gardener": {"on": True, "day": "sun", "time": "09:00"}}
+SKIP_IF_5H_USED = 0.9
+
+
+def settings() -> dict:
+    try:
+        saved = json.loads(SETTINGS.read_text()).get("schedule", {})
+    except (OSError, json.JSONDecodeError):
+        saved = {}
+    return {job: {**DEFAULTS[job], **saved.get(job, {})} for job in DEFAULTS}
+
+
+def update(job: str, changes: dict) -> dict:
+    if job not in DEFAULTS:
+        raise ValueError(f"Unknown schedule {job!r}")
+    if "time" in changes:
+        datetime.strptime(changes["time"], "%H:%M")  # raises ValueError if not like 08:00
+    if "day" in changes and changes["day"] not in DAYS:
+        raise ValueError(f"day must be one of {DAYS}")
+    try:
+        data = json.loads(SETTINGS.read_text())
+    except (OSError, json.JSONDecodeError):
+        data = {}
+    sched = data.setdefault("schedule", {})
+    sched[job] = {**settings()[job], **{k: v for k, v in changes.items() if k in DEFAULTS[job]}}
+    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+    SETTINGS.write_text(json.dumps(data, indent=2))
+    return settings()
+
+
+def _at(day: datetime, hhmm: str) -> datetime:
+    h, m = map(int, hhmm.split(":"))
+    return day.replace(hour=h, minute=m, second=0, microsecond=0)
+
+
+def _last_started(project: str) -> datetime | None:
+    """When this agent last started (local time), whether by schedule or by hand."""
+    for meta in list_runs(500):  # newest first
+        if meta.get("project") == project:
+            return datetime.fromisoformat(meta["started_at"]).astimezone().replace(tzinfo=None)
+    return None
+
+
+def next_runs(now: datetime | None = None) -> dict:
+    """When each schedule fires next (for the dashboard)."""
+    now = now or datetime.now()
+    s, out = settings(), {}
+    d = s["daily_review"]
+    if d["on"]:
+        t = _at(now, d["time"])
+        out["daily_review"] = (t if t > now else t + timedelta(days=1)).isoformat(timespec="minutes")
+    g = s["gardener"]
+    if g["on"]:
+        t = _at(now, g["time"]) + timedelta(days=(DAYS.index(g["day"]) - now.weekday()) % 7)
+        out["gardener"] = (t if t > now else t + timedelta(days=7)).isoformat(timespec="minutes")
+    return out
+
+
+def due(now: datetime | None = None) -> list[str]:
+    """Which jobs should start right now."""
+    now = now or datetime.now()
+    s, jobs = settings(), []
+
+    d = s["daily_review"]
+    if d["on"] and now >= _at(now, d["time"]):
+        last = _last_started(review.REVIEW.name)
+        if not last or last.date() < now.date():
+            jobs.append("daily_review")
+
+    g = s["gardener"]
+    if g["on"]:
+        # the most recent scheduled moment that has already passed
+        moment = _at(now, g["time"]) - timedelta(days=(now.weekday() - DAYS.index(g["day"])) % 7)
+        if moment > now:
+            moment -= timedelta(days=7)
+        last = _last_started(gardener.GARDENER.name)
+        if not last or last < moment:
+            jobs.append("gardener")
+    return jobs
+
+
+def _plan_nearly_used() -> bool:
+    five = (plan.current() or {}).get("five_hour") or {}
+    return five.get("used", 0) >= SKIP_IF_5H_USED
+
+
+def keep_running(manager, every: float = 60) -> None:
+    """Background: check once a minute and start whatever is due."""
+    from .manager import TooManyRuns
+    configs = {"daily_review": review.config, "gardener": gardener.config}
+
+    def loop():
+        time.sleep(20)  # let the server finish starting
+        while True:
+            try:
+                jobs = due()
+                if jobs and not _plan_nearly_used():
+                    for job in jobs:
+                        try:
+                            manager.start(configs[job]())
+                        except TooManyRuns:
+                            break  # busy: try again next minute
+            except Exception:
+                pass
+            time.sleep(every)
+    threading.Thread(target=loop, daemon=True).start()

@@ -5,6 +5,7 @@ import { useEffect as useEffectR, useState as useStateR } from 'react'
 import { Loader2 as Spin, Newspaper, Play as PlayIcon } from 'lucide-react'
 import { Markdown } from '../components/bits'
 import { PlanBar } from './QueuePage'
+import { ScheduleLine } from './ScheduleLine'
 import { fmtTokens, timeAgo } from '../format'
 import { ACTION_COLOR, actorColor } from './colors'
 import type { Actor, Alert, Overview, ProjectRow } from './types'
@@ -277,6 +278,7 @@ export function ReviewPanel({ onOpenNote }: { onOpenNote: (note: string) => void
         </button>
       )}
       {error && <p className="mt-1.5 text-[11px] text-[#ff6b6b]">{error}</p>}
+      <ScheduleLine job="daily_review" />
     </Panel>
   )
 }

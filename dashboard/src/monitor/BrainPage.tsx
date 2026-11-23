@@ -6,6 +6,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { usePolling, useRunStream } from '../api'
 import { timeAgo } from '../format'
+import { ScheduleLine } from './ScheduleLine'
 import { TopBar, type Page } from './TopBar'
 
 interface NoteRow { path: string; title: string; folder: string; updated: string; links: number; size: number }
@@ -223,6 +224,7 @@ export function BrainPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
               className="mb-2.5 flex w-full items-center justify-center gap-2 rounded-lg border border-cyan/40 py-1.5 text-[11px] font-semibold text-cyan hover:bg-cyan/10 disabled:opacity-60">
               {learnRun ? <><Loader2 className="size-3.5 animate-spin" />{learnDone ? 'Done' : 'Reading the last 7 days…'}</> : <><Sparkles className="size-3.5" />Learn from recent work</>}
             </button>
+            <div className="-mt-1 mb-2.5"><ScheduleLine job="gardener" /></div>
             {(suggestions ?? []).length === 0 && <p className="text-xs text-dim">Nothing to review. Suggestions from Claude and the brain gardener wait here for you.</p>}
             <div className="space-y-2">
               {(suggestions ?? []).map((s) => (
