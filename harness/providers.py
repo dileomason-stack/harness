@@ -10,10 +10,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import ssl
 import time
 import urllib.error
 import urllib.request
 from typing import Iterator
+
+import certifi
 
 from . import brain
 from .config import HARNESS_ROOT
@@ -21,7 +25,10 @@ from .config import HARNESS_ROOT
 OLLAMA_URL = "http://localhost:11434"
 OLLAMA_MODEL = os.environ.get("HARNESS_OLLAMA_MODEL", "qwen3.5:4b")
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta"
-_gemini_model_cache: str | None = None
+_gemini_models_cache: list[str] | None = None
+_gemini_last_good: str | None = None
+# python.org Python on macOS ships without trusted certificates; use certifi's bundle for HTTPS.
+_TLS = ssl.create_default_context(cafile=certifi.where())
 
 
 # ---------- availability ----------
@@ -45,22 +52,30 @@ def gemini_key() -> str | None:
     return os.environ.get("GEMINI_API_KEY") or None
 
 
-def gemini_model() -> str | None:
-    """The newest 'flash' model the key can use (fast and generous on the free tier). Looked up once."""
-    global _gemini_model_cache
-    if _gemini_model_cache or not (key := gemini_key()):
-        return _gemini_model_cache
+def gemini_models() -> list[str]:
+    """Plain Gemini Flash models the key can use, best first (newest version, then the 'latest' aliases).
+    Looked up once. Skips lite/image/tts/omni/preview variants, which are often not on the free tier."""
+    global _gemini_models_cache
+    if _gemini_models_cache is not None or not (key := gemini_key()):
+        return _gemini_models_cache or []
     try:
         req = urllib.request.Request(f"{GEMINI_URL}/models?pageSize=200", headers={"x-goog-api-key": key})
-        with urllib.request.urlopen(req, timeout=10) as r:
-            models = json.load(r).get("models", [])
+        with urllib.request.urlopen(req, timeout=10, context=_TLS) as r:
+            names = [m["name"].removeprefix("models/") for m in json.load(r).get("models", [])
+                     if "generateContent" in m.get("supportedGenerationMethods", [])]
     except (OSError, ValueError):
-        return None
-    usable = [m["name"].removeprefix("models/") for m in models
-              if "generateContent" in m.get("supportedGenerationMethods", [])
-              and "flash" in m["name"] and not any(x in m["name"] for x in ("lite", "image", "tts", "live", "exp", "preview"))]
-    _gemini_model_cache = sorted(usable)[-1] if usable else None
-    return _gemini_model_cache
+        return []
+    numbered = sorted((n for n in names if re.fullmatch(r"gemini-\d+(\.\d+)?-flash", n)),
+                      key=lambda n: [int(x) for x in n.split("-")[1].split(".")], reverse=True)
+    aliases = [n for n in ("gemini-flash-latest", "gemini-flash-lite-latest") if n in names]
+    _gemini_models_cache = numbered[:3] + aliases
+    return _gemini_models_cache
+
+
+def gemini_model() -> str | None:
+    """The model to try first: whichever answered last time, else the best one."""
+    models = gemini_models()
+    return _gemini_last_good if _gemini_last_good in models else (models[0] if models else None)
 
 
 def status() -> dict:
@@ -116,25 +131,36 @@ def ask_ollama(system: str, messages: list[dict]) -> tuple[str, int, int]:
     return d["message"]["content"].strip(), d.get("prompt_eval_count", 0), d.get("eval_count", 0)
 
 
-def ask_gemini(system: str, messages: list[dict]) -> tuple[str, int, int]:
-    key, model = gemini_key(), gemini_model()
-    if not key or not model:
+def ask_gemini(system: str, messages: list[dict]) -> tuple[str, int, int, str]:
+    """Ask Gemini; if a model is busy (503), out of free quota (429), retired (404) or slow, try the next one."""
+    global _gemini_last_good
+    key, first = gemini_key(), gemini_model()
+    if not key or not first:
         raise RuntimeError("Gemini isn't set up: add GEMINI_API_KEY to ~/Developer/harness/.env")
-    body = {"systemInstruction": {"parts": [{"text": system}]},
-            "contents": [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
-                         for m in messages]}
-    req = urllib.request.Request(f"{GEMINI_URL}/models/{model}:generateContent", json.dumps(body).encode(),
-                                 {"content-type": "application/json", "x-goog-api-key": key})
-    try:
-        with urllib.request.urlopen(req, timeout=180) as r:
-            d = json.load(r)
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode(errors="replace")[:300]
-        raise RuntimeError(f"Gemini said {e.code}: {detail}") from None
-    parts = (d.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
-    text = "".join(p.get("text", "") for p in parts).strip() or "(Gemini returned no text.)"
-    u = d.get("usageMetadata", {})
-    return text, u.get("promptTokenCount", 0), u.get("candidatesTokenCount", 0)
+    body = json.dumps({"systemInstruction": {"parts": [{"text": system}]},
+                       "contents": [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
+                                    for m in messages]}).encode()
+    tried = []
+    for model in [first] + [m for m in gemini_models() if m != first]:
+        req = urllib.request.Request(f"{GEMINI_URL}/models/{model}:generateContent", body,
+                                     {"content-type": "application/json", "x-goog-api-key": key})
+        try:
+            with urllib.request.urlopen(req, timeout=90, context=_TLS) as r:
+                d = json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code in (404, 429, 500, 503):
+                tried.append(f"{model} ({e.code})")
+                continue
+            raise RuntimeError(f"Gemini said {e.code}: {e.read().decode(errors='replace')[:300]}") from None
+        except TimeoutError:
+            tried.append(f"{model} (timed out)")
+            continue
+        _gemini_last_good = model
+        parts = (d.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip() or "(Gemini returned no text.)"
+        u = d.get("usageMetadata", {})
+        return text, u.get("promptTokenCount", 0), u.get("candidatesTokenCount", 0), model
+    raise RuntimeError("Gemini is busy or out of free quota right now. Tried: " + ", ".join(tried))
 
 
 def run(provider: str, message: str, history: list[tuple[str, str]], private: bool) -> Iterator[dict]:
@@ -147,8 +173,7 @@ def run(provider: str, message: str, history: list[tuple[str, str]], private: bo
         text, tin, tout = ask_ollama(system, messages)
         model = OLLAMA_MODEL
     elif provider == "gemini":
-        text, tin, tout = ask_gemini(system, messages)
-        model = gemini_model() or "gemini"
+        text, tin, tout, model = ask_gemini(system, messages)
     else:
         raise ValueError(f"Unknown provider {provider!r}")
     yield from _events(provider, model, text, tin, tout, started)
