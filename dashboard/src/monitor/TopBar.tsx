@@ -1,6 +1,6 @@
 // The dark top bar shared by Monitor, Ask and Brain.
-import { Brain, GitBranch, History, Hourglass, LayoutDashboard, MessageSquare, Network } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Bell, BellOff, Brain, GitBranch, History, Hourglass, LayoutDashboard, MessageSquare, Network } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
 
 export type Page = 'monitor' | 'ask' | 'brain' | 'changes' | 'queue' | 'agents' | 'history'
 
@@ -20,6 +20,10 @@ export function TopBar({ active, subtitle, onNavigate, children }: {
   onNavigate: (p: Page) => void
   children?: ReactNode
 }) {
+  // Mac notifications when Claude finishes (sessions and harness jobs)
+  const [notify, setNotify] = useState<boolean | null>(null)
+  useEffect(() => { fetch('/api/notify').then((r) => r.json()).then((d) => setNotify(d.enabled)).catch(() => {}) }, [])
+  const toggle = () => fetch(`/api/notify?on=${!notify}`, { method: 'POST' }).then((r) => r.json()).then((d) => setNotify(d.enabled))
   return (
     <header className="flex h-11 shrink-0 items-center gap-4 border-b border-line px-4">
       <div className="flex items-center gap-2">
@@ -40,7 +44,15 @@ export function TopBar({ active, subtitle, onNavigate, children }: {
           </button>
         ))}
       </nav>
-      <div className="ml-auto flex items-center gap-4 font-mono text-[11px] text-dim">{children}</div>
+      <div className="ml-auto flex items-center gap-4 font-mono text-[11px] text-dim">
+        {children}
+        {notify !== null && (
+          <button onClick={toggle} title={notify ? 'Mac notifications on: a ping when Claude finishes' : 'Mac notifications off'}
+            className={`rounded-md border px-1.5 py-0.5 ${notify ? 'border-cyan/40 text-cyan' : 'border-line text-dim hover:text-bright'}`}>
+            {notify ? <Bell className="size-3.5" /> : <BellOff className="size-3.5" />}
+          </button>
+        )}
+      </div>
     </header>
   )
 }

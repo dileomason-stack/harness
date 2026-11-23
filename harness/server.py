@@ -561,6 +561,26 @@ def queue_stop():
     return endweek.state()
 
 
+# ---------- Mac notifications ----------
+
+from . import notify  # noqa: E402
+
+notify.watch_sessions()
+
+
+@app.get("/api/notify")
+def notify_get():
+    return {"enabled": notify.enabled()}
+
+
+@app.post("/api/notify")
+def notify_set(on: bool):
+    notify.set_enabled(on)
+    if on:
+        notify.send("Harness", "Notifications are on.")
+    return {"enabled": notify.enabled()}
+
+
 # ---------- Brain gardener (learning) ----------
 
 from . import gardener  # noqa: E402
@@ -724,3 +744,6 @@ def open_session(session_id: str):
 _dist = HARNESS_ROOT / "dashboard" / "dist"
 if _dist.exists():
     app.mount("/", StaticFiles(directory=_dist, html=True), name="dashboard")
+
+
+manager.on_finish.append(notify.after_run)  # last: everything else is saved before the ping
