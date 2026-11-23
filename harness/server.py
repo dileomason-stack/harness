@@ -159,9 +159,50 @@ def stats():
 
 # ---------- Chats ----------
 
+class Upload(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    data_b64: str = Field(max_length=40_000_000)  # ~30 MB file
+
+
+UPLOAD_TYPES = {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".txt", ".md", ".csv", ".json", ".py", ".swift", ".html"}
+
+
+@app.post("/api/uploads")
+def upload(req: Upload):
+    """Save a file for an Ask chat. Ask can read only files in this uploads folder."""
+    import base64
+    import re as _re
+    import uuid as _uuid
+    from .projects import ASK
+    suffix = Path(req.name).suffix.lower()
+    if suffix not in UPLOAD_TYPES:
+        raise HTTPException(400, f"Can't attach {suffix or 'that'} files. Try PDF, images, or text.")
+    safe = _re.sub(r"[^A-Za-z0-9._ -]+", "_", Path(req.name).name)[:120]
+    folder = ASK.path / "uploads" / f"{datetime.now():%Y%m%d-%H%M%S}-{_uuid.uuid4().hex[:4]}"
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        (folder / safe).write_bytes(base64.b64decode(req.data_b64, validate=True))
+    except ValueError:
+        raise HTTPException(400, "That file didn't upload correctly.")
+    return {"path": str((folder / safe).relative_to(ASK.path)), "name": safe}
+
+
+def _with_files(message: str, files: list[str]) -> str:
+    from .projects import ASK
+    ok = []
+    for f in files:
+        p = (ASK.path / f).resolve()
+        if (ASK.path / "uploads").resolve() in p.parents and p.exists():
+            ok.append(str(p.relative_to(ASK.path.resolve())))
+    if not ok:
+        return message
+    return message + "\n\nAttached files (open with Read): " + ", ".join(ok)
+
+
 class NewThreadRequest(BaseModel):
     project: str
     message: str = Field(min_length=1, max_length=50_000)
+    files: list[str] = []
     model: str = "sonnet"
     max_turns: int = Field(15, ge=1, le=100)
     token_budget: int = Field(150_000, ge=5_000, le=2_000_000)
@@ -169,6 +210,7 @@ class NewThreadRequest(BaseModel):
 
 class MessageRequest(BaseModel):
     message: str = Field(min_length=1, max_length=50_000)
+    files: list[str] = []
     model: str | None = None
     max_turns: int = Field(15, ge=1, le=100)
     token_budget: int = Field(150_000, ge=5_000, le=2_000_000)
@@ -235,7 +277,7 @@ def start_thread(req: NewThreadRequest):
         raise HTTPException(400, str(e))
     thread = new_thread(project, req.message, req.model, profile="ask" if project.name == "Ask" else "read")
     try:
-        run_id = _send(thread, req.message, req.model, req.max_turns, req.token_budget)
+        run_id = _send(thread, _with_files(req.message, req.files), req.model, req.max_turns, req.token_budget)
     except HTTPException:
         thread.path.unlink(missing_ok=True)  # don't leave an empty chat behind
         raise
@@ -257,7 +299,7 @@ def get_thread(thread_id: str):
 @app.post("/api/threads/{thread_id}/messages")
 def send_message(thread_id: str, req: MessageRequest):
     thread = _get_thread(thread_id)
-    return {"run_id": _send(thread, req.message, req.model, req.max_turns, req.token_budget)}
+    return {"run_id": _send(thread, _with_files(req.message, req.files), req.model, req.max_turns, req.token_budget)}
 
 
 @app.post("/api/threads/{thread_id}/stop")

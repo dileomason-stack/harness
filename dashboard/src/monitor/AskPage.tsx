@@ -1,6 +1,6 @@
 // Ask: everyday chats (school, writing, research) that remember. Every chat is saved to the brain,
 // and Claude searches past chats and notes when you refer to something from before.
-import { Brain, Globe, Loader2, MessageSquarePlus, Send, Square, Wrench } from 'lucide-react'
+import { Brain, FileText, Globe, Loader2, MessageSquarePlus, Paperclip, Send, Square, Wrench, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useRunStream, usePolling } from '../api'
 import { fmtTokens, timeAgo } from '../format'
@@ -36,6 +36,7 @@ function toolLabel(name: string, detail: string) {
   if (name.includes('brain_read')) return { icon: Brain, text: `Read a brain note` }
   if (name === 'WebSearch') return { icon: Globe, text: `Searched the web: ${detail}` }
   if (name === 'WebFetch') return { icon: Globe, text: `Read a web page` }
+  if (name === 'Read') return { icon: FileText, text: `Read ${detail.split('/').pop()}` }
   return { icon: Wrench, text: name }
 }
 
@@ -79,6 +80,28 @@ export function AskPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
   const [model, setModel] = useState<string>('haiku')
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
+  const [files, setFiles] = useState<{ path: string; name: string }[]>([])
+  const [uploading, setUploading] = useState(false)
+  const picker = useRef<HTMLInputElement>(null)
+
+  // Attach files: each is sent to the server, which saves it where only Ask chats can read it.
+  async function attach(list: FileList | File[]) {
+    setUploading(true)
+    setError(null)
+    for (const file of Array.from(list)) {
+      if (file.size > 30 * 1024 * 1024) { setError(`${file.name} is over 30 MB.`); continue }
+      const data_b64 = await new Promise<string>((resolve) => {
+        const r = new FileReader()
+        r.onload = () => resolve(String(r.result).split(',')[1] ?? '')
+        r.readAsDataURL(file)
+      })
+      const res = await fetch('/api/uploads', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: file.name, data_b64 }) })
+      const body = await res.json()
+      if (res.ok) setFiles((f) => [...f, body])
+      else setError(body.detail ?? `Couldn't attach ${file.name}`)
+    }
+    setUploading(false)
+  }
   const bottom = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
 
@@ -108,11 +131,12 @@ export function AskPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
     setError(null)
     try {
       const res = selected
-        ? await fetch(`/api/threads/${selected}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message, model }) })
-        : await fetch('/api/threads', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project: 'Ask', message, model }) })
+        ? await fetch(`/api/threads/${selected}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message, model, files: files.map((f) => f.path) }) })
+        : await fetch('/api/threads', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project: 'Ask', message, model, files: files.map((f) => f.path) }) })
       const body = await res.json()
       if (!res.ok) throw new Error(body.detail ?? 'Could not send')
       setText('')
+      setFiles([])
       if (!selected) setSelected(body.thread_id)
       else setDetail((d) => d && { ...d, status: 'working', turns: [...d.turns, { run_id: body.run_id, message, live: true }] })
       refreshThreads()
@@ -184,12 +208,28 @@ export function AskPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
           {/* Composer */}
           <div className="border-t border-line p-3">
             <div className="mx-auto max-w-3xl">
-              <div className="rounded-xl border border-line bg-black/30 p-2 focus-within:border-cyan/50">
+              <div className="rounded-xl border border-line bg-black/30 p-2 focus-within:border-cyan/50"
+                onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); if (e.dataTransfer.files.length) attach(e.dataTransfer.files) }}>
+                {(files.length > 0 || uploading) && (
+                  <div className="flex flex-wrap gap-1.5 px-1 pb-1.5">
+                    {files.map((f) => (
+                      <span key={f.path} className="flex items-center gap-1 rounded-md border border-cyan/30 bg-cyan/10 px-2 py-0.5 text-[11px] text-cyan">
+                        <FileText className="size-3" />{f.name}
+                        <button onClick={() => setFiles(files.filter((x) => x.path !== f.path))}><X className="size-3" /></button>
+                      </span>
+                    ))}
+                    {uploading && <span className="flex items-center gap-1 text-[11px] text-dim"><Loader2 className="size-3 animate-spin" />Attaching…</span>}
+                  </div>
+                )}
                 <textarea ref={box} value={text} onChange={(e) => setText(e.target.value)} rows={2}
                   onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
                   placeholder={detail ? 'Reply…' : 'Ask something…'}
                   className="w-full resize-none bg-transparent px-2 py-1 text-sm text-bright placeholder:text-dim/70 focus:outline-none" />
                 <div className="flex items-center gap-2 px-1">
+                  <input ref={picker} type="file" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.csv,.json"
+                    onChange={(e) => { if (e.target.files?.length) attach(e.target.files); e.target.value = '' }} />
+                  <button onClick={() => picker.current?.click()} title="Attach PDFs, images or text files (or drag them here)"
+                    className="rounded-md p-1 text-dim hover:bg-white/5 hover:text-cyan"><Paperclip className="size-4" /></button>
                   <div className="flex rounded-md bg-white/5 p-0.5">
                     {MODELS.map((m) => (
                       <button key={m.id} onClick={() => setModel(m.id)} title={m.hint}
@@ -198,7 +238,7 @@ export function AskPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
                       </button>
                     ))}
                   </div>
-                  <span className="text-[10px] text-dim/70">Enter to send · Shift+Enter for a new line</span>
+                  <span className="text-[10px] text-dim/70">Enter to send · Shift+Enter new line · drop files to attach</span>
                   {working ? (
                     <button onClick={stop} className="ml-auto flex items-center gap-1 rounded-lg border border-[#ff6b6b]/40 px-3 py-1 text-xs text-[#ff6b6b] hover:bg-[#ff6b6b]/10">
                       <Square className="size-3 fill-current" /> Stop

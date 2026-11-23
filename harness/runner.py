@@ -30,7 +30,7 @@ from .projects import Project
 #   ask   the Ask page: web search plus the brain tools, no access to your files
 PROFILES: dict[str, list[str]] = {
     "read": ["Read", "Grep", "Glob"],
-    "ask": ["WebSearch", "WebFetch"],
+    "ask": ["WebSearch", "WebFetch", "Read"],
     # Only Claude Code's tool search (it looks up connector tools when needed, so they don't fill memory),
     # plus the read-only Gmail tools it's given.
     "review": ["ToolSearch"],
@@ -38,6 +38,9 @@ PROFILES: dict[str, list[str]] = {
     # Safe editing: can change files, but only inside its own copy of the project (see changes.py).
     "edit": ["Read", "Grep", "Glob", "Edit", "Write"],
 }
+# What's pre-approved, when narrower than the tool list. Ask may only read files you uploaded:
+# "Read(./uploads/**)" allows reading inside its uploads folder; every other Read is denied (tested).
+ALLOWED = {"ask": ["WebSearch", "WebFetch", "Read(./uploads/**)"]}
 BRAIN_TOOLS = ["mcp__harness__brain_search", "mcp__harness__brain_read",
                "mcp__harness__brain_save_session", "mcp__harness__brain_suggest_edit"]
 PROFILE_HAS_BRAIN_TOOLS = {"ask"}
@@ -48,7 +51,8 @@ You are Mason's general assistant inside his harness: school, writing, research,
 It is not tied to a code project. Be concise and practical.
 When he mentions earlier conversations or things he told you before, use brain_search first:
 every past Ask chat is saved in the brain under chats/, along with his project notes.
-The harness saves this chat to the brain automatically; don't call brain_save_session for it."""
+The harness saves this chat to the brain automatically; don't call brain_save_session for it.
+If Mason attaches files, they're listed in his message as uploads/...: open them with Read."""
 
 
 @dataclass
@@ -94,7 +98,7 @@ def _now_precise() -> str:
 
 def build_command(cfg: RunConfig, session_id: str, context: str) -> list[str]:
     tools = ",".join(PROFILES[cfg.profile])
-    allowed = PROFILES[cfg.profile] + (BRAIN_TOOLS if cfg.profile in PROFILE_HAS_BRAIN_TOOLS else []) + cfg.extra_allowed
+    allowed = ALLOWED.get(cfg.profile, PROFILES[cfg.profile]) + (BRAIN_TOOLS if cfg.profile in PROFILE_HAS_BRAIN_TOOLS else []) + cfg.extra_allowed
     cmd = [
         "claude", "-p",                       # headless: the prompt comes in on stdin
         "--output-format", "stream-json",     # one JSON event per line, live
