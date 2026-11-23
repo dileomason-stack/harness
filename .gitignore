@@ -15,3 +15,5 @@ dist/
 threads/
 workspace/
 usage/
+worktrees/
+changes/

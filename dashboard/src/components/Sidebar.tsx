@@ -3,7 +3,7 @@ import { Brain, History, LayoutDashboard, Network, ShieldCheck } from 'lucide-re
 import { timeAgo } from '../format'
 import type { Project } from '../types'
 
-export type View = 'monitor' | 'ask' | 'agents' | 'history' | 'brain'
+export type View = 'monitor' | 'ask' | 'agents' | 'history' | 'brain' | 'changes'
 
 const NAV: { id: View; label: string; icon: typeof Brain; soon?: string }[] = [
   { id: 'monitor', label: 'Monitor', icon: Network },

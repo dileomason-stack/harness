@@ -9,6 +9,7 @@ import { Sidebar, type View } from './components/Sidebar'
 import { fmtTokens, greeting } from './format'
 import { AskPage } from './monitor/AskPage'
 import { BrainPage } from './monitor/BrainPage'
+import { ChangesPage } from './monitor/ChangesPage'
 import { MonitorPage } from './monitor/MonitorPage'
 
 const RECENT_MS = 2 * 60 * 60 * 1000 // cards stay on the board for 2 hours unless hidden
@@ -55,6 +56,7 @@ export default function App() {
   if (view === 'monitor') return <MonitorPage onNavigate={setView} />
   if (view === 'ask') return <AskPage onNavigate={setView} />
   if (view === 'brain') return <BrainPage onNavigate={setView} />
+  if (view === 'changes') return <ChangesPage onNavigate={setView} />
 
   return (
     <div className="flex h-full">

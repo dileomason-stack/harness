@@ -273,6 +273,14 @@ def overview(manager: RunManager) -> dict:
             needs.append({"level": "warn" if status != "error" else "error", "title": title,
                           "subject": meta["project"], "detail": detail,
                           "ts": meta.get("ended_at") or meta["started_at"]})
+    from . import changes  # here to avoid a circular import
+    for c in changes.list_changes():
+        if c["status"] == "ready":
+            verdict = (c.get("review") or {}).get("verdict")
+            needs.append({"level": "warn" if verdict == "has_concerns" else "info", "title": "CHANGES TO REVIEW",
+                          "subject": f"{c['project']}: {' '.join(c['task'].split())[:60]}",
+                          "detail": f"{c.get('stats') or ''}" + (f" · reviewer: {verdict.replace('_', ' ')}" if verdict else ""),
+                          "ts": c.get("finished_at") or c["created_at"], "change": c["id"]})
     if manager.active_count() >= 2:
         needs.append({"level": "warn", "title": "AT LIMIT", "subject": "2 / 2 harness agents running",
                       "detail": "new launches wait until one finishes", "ts": now.isoformat(timespec="seconds")})

@@ -35,6 +35,8 @@ PROFILES: dict[str, list[str]] = {
     # plus the read-only Gmail tools it's given.
     "review": ["ToolSearch"],
     "none": [],  # thinking only: everything it needs is in the prompt
+    # Safe editing: can change files, but only inside its own copy of the project (see changes.py).
+    "edit": ["Read", "Grep", "Glob", "Edit", "Write"],
 }
 BRAIN_TOOLS = ["mcp__harness__brain_search", "mcp__harness__brain_read",
                "mcp__harness__brain_save_session", "mcp__harness__brain_suggest_edit"]
@@ -69,6 +71,17 @@ class RunConfig:
     disallowed: list[str] = field(default_factory=list)
     use_account_connectors: bool = False  # load the connectors from your Claude account (Gmail etc.)
     json_schema: dict | None = None       # ask for a structured (JSON) answer in this shape
+    change_id: str | None = None          # safe editing: the change (branch + copy) this run works in
+    review_of: str | None = None          # the change this run is reviewing
+
+
+EDIT_GUIDE = """
+# Editing
+You are working in a separate copy of this project on its own git branch. Mason reviews your changes
+before anything reaches his real project, so make the change properly, but keep it focused:
+change only what the task needs, match the existing style, and don't reformat unrelated code.
+Don't commit (the harness does that) and don't run builds or installs.
+End with: what you changed (file by file), why, and how Mason can test it."""
 
 
 def _now() -> str:
@@ -150,6 +163,8 @@ def run_agent(cfg: RunConfig) -> Iterator[dict]:
     context = build_context(cfg.project.name) if cfg.use_brain and not cfg.resume else ""
     if cfg.profile == "ask" and not cfg.resume:
         context += ASK_GUIDE
+    if cfg.profile == "edit" and not cfg.resume:
+        context += EDIT_GUIDE
 
     meta = {
         "run_id": run_id,
@@ -164,6 +179,8 @@ def run_agent(cfg: RunConfig) -> Iterator[dict]:
         "brain_notes": [str(n.relative_to(BRAIN_DIR)) for n in notes_for(cfg.project.name)] if context else [],
         "session_id": session_id,
         "thread_id": cfg.thread_id,
+        "change_id": cfg.change_id,
+        "review_of": cfg.review_of,
         "resumed": cfg.resume,
         "started_at": _now(),
         "status": "running",

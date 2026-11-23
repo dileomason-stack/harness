@@ -55,6 +55,7 @@ export interface Alert {
   detail: string
   ts: string
   open?: string // a Claude Code session id that can be resumed
+  change?: string // a change waiting for review
 }
 
 export interface ProjectRow {

@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field
 from .brain import project_note
 from .config import HARNESS_ROOT
 from .manager import MAX_CONCURRENT, RunManager, TooManyRuns, load_items, read_meta
-from .projects import discover_projects, get_project
+from .projects import Project, discover_projects, get_project
 from .runner import PROFILES, RunConfig, list_runs
 from .threads import Thread, list_threads, load_thread, new_thread, record_turn, turn_config
 
@@ -49,6 +49,7 @@ class LaunchRequest(BaseModel):
     max_turns: int = Field(10, ge=1, le=100)
     token_budget: int = Field(120_000, ge=5_000, le=2_000_000)
     use_brain: bool = True
+    edit: bool = False  # safe editing: work on a separate branch + copy, review before merging
 
 
 def _run_summary(meta: dict) -> dict:
@@ -89,13 +90,26 @@ def launch(req: LaunchRequest):
         project = get_project(req.project)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    change = None
+    if req.edit:
+        if manager.active_count() >= MAX_CONCURRENT:
+            raise HTTPException(429, f"Already running {MAX_CONCURRENT} agents. Wait for one to finish or stop one.")
+        try:
+            change, project = changes.start(project.name, req.prompt)
+        except changes.ChangeError as e:
+            raise HTTPException(400, str(e))
     cfg = RunConfig(project, req.prompt, model=req.model, max_turns=req.max_turns,
-                    token_budget=req.token_budget, use_brain=req.use_brain)
+                    token_budget=req.token_budget, use_brain=req.use_brain,
+                    profile="edit" if change else "read", change_id=change["id"] if change else None)
     try:
         live = manager.start(cfg)
     except TooManyRuns as e:
+        if change:
+            changes.discard(change["id"])
         raise HTTPException(429, str(e))
-    return {"run_id": live.run_id}
+    if change:
+        changes.attach_run(change["id"], live.run_id)
+    return {"run_id": live.run_id, "change_id": change["id"] if change else None}
 
 
 @app.post("/api/runs/{run_id}/stop")
@@ -282,6 +296,98 @@ manager.on_finish.append(_save_ask_chat)
 from . import review  # noqa: E402
 
 manager.on_finish.append(review.save)
+
+
+# ---------- Safe editing: changes on branches ----------
+
+from . import changes  # noqa: E402
+
+manager.on_finish.append(changes.finish)
+
+REVIEW_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string", "enum": ["looks_good", "has_concerns"]},
+        "summary": {"type": "string", "description": "2-3 sentences for Mason, plain language"},
+        "issues": {"type": "array", "items": {"type": "object", "properties": {
+            "file": {"type": "string"}, "problem": {"type": "string"},
+            "severity": {"type": "string", "enum": ["high", "medium", "low"]}},
+            "required": ["file", "problem", "severity"]}},
+    },
+    "required": ["verdict", "summary", "issues"],
+}
+
+
+def _save_review(meta: dict) -> None:
+    if meta.get("review_of") and meta.get("status") == "done" and meta.get("structured_output"):
+        changes.save_review(meta["review_of"], meta["structured_output"] | {"run_id": meta["run_id"]})
+
+
+manager.on_finish.append(_save_review)
+
+
+def _change_or_404(cid: str) -> dict:
+    try:
+        return changes.load(cid)
+    except changes.ChangeError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.get("/api/changes")
+def list_changes_api():
+    out = []
+    for c in changes.list_changes():
+        live = manager.runs.get(c.get("run_id") or "")
+        if c["status"] == "working" and not (live and not live.done):
+            c["status"] = "interrupted"
+        out.append(c)
+    return out
+
+
+@app.get("/api/changes/{cid}")
+def get_change(cid: str):
+    c = _change_or_404(cid)
+    meta = read_meta(c["run_id"]) if c.get("run_id") else None
+    return c | {"diff": changes.diff(cid) if c["status"] in ("ready", "working") else "",
+                "agent_summary": (meta or {}).get("result")}
+
+
+@app.post("/api/changes/{cid}/merge")
+def merge_change(cid: str):
+    _change_or_404(cid)
+    try:
+        return changes.merge(cid)
+    except changes.ChangeError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/api/changes/{cid}/discard")
+def discard_change(cid: str):
+    _change_or_404(cid)
+    try:
+        return changes.discard(cid)
+    except changes.ChangeError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/api/changes/{cid}/review")
+def review_change(cid: str):
+    """The change reviewer: a second, read-only agent checks the diff for bugs."""
+    c = _change_or_404(cid)
+    if c["status"] != "ready":
+        raise HTTPException(409, "Only changes that are ready can be reviewed.")
+    d = changes.diff(cid)
+    prompt = (f"Review this code change before Mason merges it. The task was: {c['task']!r}.\n"
+              "Check for bugs, broken behavior, things the task asked for that are missing, and risky side effects. "
+              "You can read files in this copy of the project for context. Be concrete; don't nitpick style.\n\n"
+              f"DIFF\n{d[:40_000]}")
+    cfg = RunConfig(Project(c["project"], Path(c["worktree"]), True), prompt, model="sonnet", max_turns=10,
+                    profile="read", token_budget=150_000, review_of=cid, json_schema=REVIEW_SCHEMA)
+    try:
+        live = manager.start(cfg)
+    except TooManyRuns as e:
+        raise HTTPException(429, str(e))
+    return {"run_id": live.run_id}
 
 
 # ---------- Brain gardener (learning) ----------

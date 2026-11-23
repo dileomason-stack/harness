@@ -85,7 +85,8 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
         <aside className="w-[290px] shrink-0 space-y-3 overflow-y-auto pr-1">
           {overview && <>
             <ReviewPanel onOpenNote={(note) => { try { localStorage.setItem('brainOpen', note) } catch { /* ignore */ } onNavigate('brain') }} />
-            <NeedsYouPanel items={overview.needs_you} onOpen={openSession} />
+            <NeedsYouPanel items={overview.needs_you} onOpen={openSession}
+              onChange={(id) => { try { localStorage.setItem('changeOpen', id) } catch { /* ignore */ } onNavigate('changes') }} />
             <ActorsPanel actors={actors} selected={actorFilter} onOpen={openSession}
               onSelect={(a) => setActorFilter(actorFilter === a.id ? null : a.id)} />
             <BudgetPanel b={overview.budget} />

@@ -44,7 +44,7 @@ const LEVEL_STYLE: Record<Alert['level'], string> = {
   error: 'border-[#ff6b6b]/40 text-[#ff6b6b]',
 }
 
-export function NeedsYouPanel({ items, onOpen }: { items: Alert[]; onOpen: (sessionId: string) => void }) {
+export function NeedsYouPanel({ items, onOpen, onChange }: { items: Alert[]; onOpen: (sessionId: string) => void; onChange: (id: string) => void }) {
   return (
     <Panel title="Needs you" icon={<BellRing className="size-3" />}
       right={items.length ? <span className="rounded-full bg-[#4ade80] px-1.5 font-mono text-[9px] text-black">{items.length}</span> : 'nothing'}>
@@ -56,6 +56,7 @@ export function NeedsYouPanel({ items, onOpen }: { items: Alert[]; onOpen: (sess
               {it.title}
               <span className="ml-auto font-normal text-dim">{timeAgo(it.ts)}</span>
               {it.open && <OpenButton onClick={() => onOpen(it.open!)} />}
+              {it.change && <OpenButton label="Review" onClick={() => onChange(it.change!)} />}
             </div>
             <div className="truncate text-[11px] font-medium text-bright">{it.subject}</div>
             <div className="truncate text-[10px] text-dim">{it.detail}</div>
