@@ -34,6 +34,7 @@ PROFILES: dict[str, list[str]] = {
     # Only Claude Code's tool search (it looks up connector tools when needed, so they don't fill memory),
     # plus the read-only Gmail tools it's given.
     "review": ["ToolSearch"],
+    "none": [],  # thinking only: everything it needs is in the prompt
 }
 BRAIN_TOOLS = ["mcp__harness__brain_search", "mcp__harness__brain_read",
                "mcp__harness__brain_save_session", "mcp__harness__brain_suggest_edit"]
@@ -67,6 +68,7 @@ class RunConfig:
     extra_allowed: list[str] = field(default_factory=list)
     disallowed: list[str] = field(default_factory=list)
     use_account_connectors: bool = False  # load the connectors from your Claude account (Gmail etc.)
+    json_schema: dict | None = None       # ask for a structured (JSON) answer in this shape
 
 
 def _now() -> str:
@@ -95,6 +97,8 @@ def build_command(cfg: RunConfig, session_id: str, context: str) -> list[str]:
         cmd += ["--strict-mcp-config"]        # no connectors (Gmail etc.) unless asked for
     if cfg.disallowed:
         cmd += ["--disallowedTools", ",".join(cfg.disallowed)]
+    if cfg.json_schema:
+        cmd += ["--json-schema", json.dumps(cfg.json_schema)]
     if cfg.profile in PROFILE_HAS_BRAIN_TOOLS:
         cmd += ["--mcp-config", json.dumps({"mcpServers": {"harness": {
             "command": str(HARNESS_ROOT / ".venv" / "bin" / "python"),
@@ -261,6 +265,7 @@ def run_agent(cfg: RunConfig) -> Iterator[dict]:
             api_equivalent_usd=(result or {}).get("total_cost_usd"),
             usage=(result or {}).get("usage"),
             result=(result or {}).get("result"),
+            structured_output=(result or {}).get("structured_output"),
         )
         _write_meta(run_dir, meta)
 

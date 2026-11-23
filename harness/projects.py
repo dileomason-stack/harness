@@ -31,6 +31,9 @@ def get_project(name: str) -> Project:
     if name.lower() == "ask":
         ASK.path.mkdir(parents=True, exist_ok=True)
         return ASK
+    if name.lower() == "brain gardener":
+        from .gardener import GARDENER
+        return GARDENER
     if name.lower() == "daily review":
         from .review import REVIEW
         return REVIEW

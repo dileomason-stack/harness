@@ -284,6 +284,22 @@ from . import review  # noqa: E402
 manager.on_finish.append(review.save)
 
 
+# ---------- Brain gardener (learning) ----------
+
+from . import gardener  # noqa: E402
+
+manager.on_finish.append(gardener.save)
+
+
+@app.post("/api/brain/learn")
+def brain_learn():
+    try:
+        live = manager.start(gardener.config())
+    except TooManyRuns as e:
+        raise HTTPException(429, str(e))
+    return {"run_id": live.run_id}
+
+
 @app.post("/api/review")
 def run_review():
     try:

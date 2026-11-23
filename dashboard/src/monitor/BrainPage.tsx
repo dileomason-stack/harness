@@ -1,10 +1,10 @@
 // Brain: read and edit your notes, follow [[links]], see backlinks, and approve or reject
 // changes that Claude suggested.
-import { Check, FileText, FolderOpen, Pencil, Plus, Save, Search, Sparkles, X } from 'lucide-react'
+import { Check, FileText, FolderOpen, Loader2, Pencil, Plus, Save, Search, Sparkles, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { usePolling } from '../api'
+import { usePolling, useRunStream } from '../api'
 import { timeAgo } from '../format'
 import { TopBar, type Page } from './TopBar'
 
@@ -41,6 +41,15 @@ export function BrainPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
     try { const n = localStorage.getItem('brainOpen'); localStorage.removeItem('brainOpen'); return n || 'me.md' } catch { return 'me.md' }
   })
   const [creating, setCreating] = useState(false)
+  const [learnRun, setLearnRun] = useState<string | null>(null)
+  const learnItems = useRunStream(learnRun)
+  const learnDone = learnItems.some((i) => i.kind === 'end')
+  useEffect(() => { if (learnDone) { refreshSuggestions(); setTimeout(() => setLearnRun(null), 1500) } }, [learnDone]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function learn() {
+    const res = await fetch('/api/brain/learn', { method: 'POST' })
+    if (res.ok) setLearnRun((await res.json()).run_id)
+  }
   const [newNote, setNewNote] = useState({ kind: 'chats', title: '', content: '' })
   const [note, setNote] = useState<NoteDetail | null>(null)
   const [editing, setEditing] = useState(false)
@@ -210,7 +219,11 @@ export function BrainPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
             <div className="mb-2 flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-cyan">
               <Sparkles className="size-3" /> To review <span className="ml-auto text-dim">{suggestions?.length ?? 0}</span>
             </div>
-            {(suggestions ?? []).length === 0 && <p className="text-xs text-dim">No suggested changes. When Claude proposes an edit to a note, it waits here for you.</p>}
+            <button onClick={learn} disabled={!!learnRun} title="The brain gardener reads the last 7 days (sessions, chats, reviews) and suggests what to remember"
+              className="mb-2.5 flex w-full items-center justify-center gap-2 rounded-lg border border-cyan/40 py-1.5 text-[11px] font-semibold text-cyan hover:bg-cyan/10 disabled:opacity-60">
+              {learnRun ? <><Loader2 className="size-3.5 animate-spin" />{learnDone ? 'Done' : 'Reading the last 7 days…'}</> : <><Sparkles className="size-3.5" />Learn from recent work</>}
+            </button>
+            {(suggestions ?? []).length === 0 && <p className="text-xs text-dim">Nothing to review. Suggestions from Claude and the brain gardener wait here for you.</p>}
             <div className="space-y-2">
               {(suggestions ?? []).map((s) => (
                 <div key={s.id} className="rounded-lg border border-[#ffb020]/30 bg-white/[0.02] p-2.5">
