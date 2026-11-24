@@ -20,3 +20,4 @@ changes/
 queue/
 .env
 *.tsbuildinfo
+menubar/build/
