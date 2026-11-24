@@ -54,7 +54,7 @@ def _write_note(s: sessions.Session) -> str:
 
 def _fresh_chat_command(s: sessions.Session, note: str) -> str:
     folder = s.cwd if s.cwd and os.path.isdir(s.cwd) else str(Path.home())
-    first = f"Continue from my handoff: brain_read {note} and pick up at its Next step."
+    first = f"Continue from my handoff ({note}, loaded above; if not, brain_read it) and pick up at its Next step."
     return f"cd {shlex.quote(folder)} && claude {shlex.quote(first)}"
 
 
