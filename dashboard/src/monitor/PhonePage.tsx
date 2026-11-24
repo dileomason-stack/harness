@@ -1,6 +1,6 @@
 // The phone screen: say or type something, the harness decides what to do with it.
 // Built for one thumb: a big box at the top, your to-do list, what needs you, and plan usage.
-import { ArrowUp, Check, Loader2, Monitor } from 'lucide-react'
+import { ArrowUp, Check, FileText, Loader2, Monitor, Paperclip, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { usePolling } from '../api'
 import { Markdown } from '../components/bits'
@@ -8,7 +8,21 @@ import { timeAgo } from '../format'
 import type { Overview } from './types'
 
 interface Plan { action: string; summary: string; decided_by: string; needs_ok: boolean }
-interface Todo { id: number; done: boolean; text: string; added: string }
+interface Todo { id: number; done: boolean; text: string; added: string; files: string[] }
+interface Upload { path: string; name: string }
+
+const isImage = (p: string) => /\.(png|jpe?g|gif|webp)$/i.test(p)
+
+function Attachment({ path }: { path: string }) {
+  // Tap to open full size. Images show as thumbnails, other files as a name.
+  return (
+    <a href={`/api/uploads/${path}`} target="_blank" rel="noreferrer" className="block">
+      {isImage(path)
+        ? <img src={`/api/uploads/${path}`} alt="" className="h-16 w-16 rounded-lg border border-line object-cover" />
+        : <span className="flex items-center gap-1 rounded-lg border border-line px-2 py-1 text-[11px] text-dim"><FileText className="size-3" />{path.split('/').pop()}</span>}
+    </a>
+  )
+}
 type Shown = { kind: 'ask'; plan: Plan } | { kind: 'done'; message?: string; text?: string; thread?: string } | { kind: 'error'; message: string } | null
 
 function Reply({ threadId }: { threadId: string }) {
@@ -46,6 +60,28 @@ export function PhonePage({ onDesktop }: { onDesktop: () => void }) {
   const [overview] = usePolling(() => fetch('/api/monitor/overview').then((r) => r.json() as Promise<Overview>), 5000)
   const [todos, refreshTodos] = usePolling(() => fetch('/api/todo').then((r) => r.json() as Promise<{ items: Todo[] }>), 10000)
   const box = useRef<HTMLTextAreaElement>(null)
+  const picker = useRef<HTMLInputElement>(null)
+  const [files, setFiles] = useState<Upload[]>([])
+  const [uploading, setUploading] = useState(false)
+
+  async function attach(list: FileList | null) {
+    if (!list) return
+    setUploading(true)
+    for (const file of Array.from(list)) {
+      if (file.size > 30 * 1024 * 1024) { setShown({ kind: 'error', message: `${file.name} is over 30 MB.` }); continue }
+      const data_b64 = await new Promise<string>((resolve) => {
+        const r = new FileReader()
+        r.onload = () => resolve(String(r.result).split(',')[1] ?? '')
+        r.readAsDataURL(file)
+      })
+      const res = await fetch('/api/uploads', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: file.name || 'photo.jpg', data_b64 }) })
+      const body = await res.json().catch(() => ({}))
+      if (res.ok) setFiles((f) => [...f, body])
+      else setShown({ kind: 'error', message: body.detail ?? `Couldn't attach ${file.name}` })
+    }
+    setUploading(false)
+    if (picker.current) picker.current.value = ''
+  }
 
   async function post(url: string, body: unknown) {
     setBusy(true)
@@ -57,6 +93,7 @@ export function PhonePage({ onDesktop }: { onDesktop: () => void }) {
       else {
         setShown({ kind: 'done', message: data.result?.message, text: data.result?.text, thread: data.result?.thread_id })
         setText('')
+        setFiles([])
         refreshTodos()
       }
     } catch {
@@ -86,9 +123,24 @@ export function PhonePage({ onDesktop }: { onDesktop: () => void }) {
         <textarea ref={box} value={text} onChange={(e) => setText(e.target.value)} rows={3}
           placeholder="Remind me to… · Remember that… · Ask anything…"
           className="w-full resize-none bg-transparent text-[16px] leading-snug text-bright outline-none placeholder:text-dim/70" />
-        <div className="flex items-center">
-          <span className="text-[11px] text-dim">Tap the mic on your keyboard to talk</span>
-          <button disabled={busy || !text.trim()} onClick={() => post('/api/command', { text })}
+        {(files.length > 0 || uploading) && (
+          <div className="mb-2 flex flex-wrap gap-2">
+            {files.map((f) => (
+              <div key={f.path} className="relative">
+                <Attachment path={f.path} />
+                <button onClick={() => setFiles((x) => x.filter((y) => y.path !== f.path))} aria-label="Remove"
+                  className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full bg-[#333] text-white"><X className="size-3" /></button>
+              </div>
+            ))}
+            {uploading && <span className="flex h-16 w-16 items-center justify-center rounded-lg border border-line"><Loader2 className="size-5 animate-spin text-dim" /></span>}
+          </div>
+        )}
+        <div className="flex items-center gap-2">
+          <input ref={picker} type="file" multiple accept="image/*,application/pdf,.txt,.md,.csv" className="hidden" onChange={(e) => attach(e.target.files)} />
+          <button onClick={() => picker.current?.click()} aria-label="Attach a screenshot or file"
+            className="flex size-10 items-center justify-center rounded-full border border-line text-dim"><Paperclip className="size-5" /></button>
+          <span className="text-[11px] leading-tight text-dim">Mic on your keyboard to talk<br />📎 for screenshots &amp; files</span>
+          <button disabled={busy || uploading || (!text.trim() && files.length === 0)} onClick={() => post('/api/command', { text, files: files.map((f) => f.path) })}
             className="ml-auto flex size-10 items-center justify-center rounded-full bg-cyan text-black disabled:opacity-40">
             {busy ? <Loader2 className="size-5 animate-spin" /> : <ArrowUp className="size-5" />}
           </button>
@@ -124,7 +176,10 @@ export function PhonePage({ onDesktop }: { onDesktop: () => void }) {
           {[...open].reverse().map((t) => (
             <li key={t.id} className="flex items-start gap-3 rounded-xl bg-white/[0.03] px-3 py-2.5">
               <button onClick={() => tick(t)} aria-label="Done" className="mt-0.5 size-5 shrink-0 rounded-full border-2 border-cyan/60" />
-              <span className="text-[15px] text-bright">{t.text}</span>
+              <div className="min-w-0">
+                <span className="text-[15px] text-bright">{t.text}</span>
+                {t.files.length > 0 && <div className="mt-2 flex flex-wrap gap-2">{t.files.map((f) => <Attachment key={f} path={f} />)}</div>}
+              </div>
               <span className="ml-auto shrink-0 font-mono text-[10px] text-dim">{t.added}</span>
             </li>
           ))}

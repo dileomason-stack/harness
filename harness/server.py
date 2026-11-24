@@ -185,7 +185,7 @@ class Upload(BaseModel):
     data_b64: str = Field(max_length=40_000_000)  # ~30 MB file
 
 
-UPLOAD_TYPES = {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".txt", ".md", ".csv", ".json", ".py", ".swift", ".html"}
+UPLOAD_TYPES = {".heic", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".txt", ".md", ".csv", ".json", ".py", ".swift", ".html"}
 
 
 @app.post("/api/uploads")
@@ -205,7 +205,31 @@ def upload(req: Upload):
         (folder / safe).write_bytes(base64.b64decode(req.data_b64, validate=True))
     except ValueError:
         raise HTTPException(400, "That file didn't upload correctly.")
+    if suffix == ".heic":  # iPhone photo format: convert so Claude can read it
+        jpg = (folder / safe).with_suffix(".jpg")
+        subprocess.run(["sips", "-s", "format", "jpeg", str(folder / safe), "--out", str(jpg)],
+                       capture_output=True, timeout=60)
+        if jpg.exists():
+            (folder / safe).unlink()
+            safe = jpg.name
     return {"path": str((folder / safe).relative_to(ASK.path)), "name": safe}
+
+
+def _uploads_only(files: list[str]) -> list[str]:
+    """Keep only real files inside the Ask uploads folder (never trust a path from the browser)."""
+    from .projects import ASK
+    root = (ASK.path / "uploads").resolve()
+    return [f for f in files if root in (ASK.path / f).resolve().parents and (ASK.path / f).exists()]
+
+
+@app.get("/api/uploads/{path:path}")
+def get_upload(path: str):
+    """Show an uploaded file (e.g. a screenshot attached to a to-do)."""
+    from fastapi.responses import FileResponse
+    if not _uploads_only([path]):
+        raise HTTPException(404, "No such file.")
+    from .projects import ASK
+    return FileResponse(ASK.path / path)
 
 
 def _with_files(message: str, files: list[str]) -> str:
@@ -928,7 +952,8 @@ from . import command  # noqa: E402
 
 
 class CommandText(BaseModel):
-    text: str = Field(min_length=1, max_length=50_000)
+    text: str = Field("", max_length=50_000)
+    files: list[str] = []
 
 
 class CommandPlan(BaseModel):
@@ -938,6 +963,7 @@ class CommandPlan(BaseModel):
     title: str = ""
     private: bool = False
     page: str = ""
+    files: list[str] = []
 
 
 def _open_claude_code(project_name: str, first_message: str = "") -> None:
@@ -975,7 +1001,8 @@ def _execute(p: command.Plan) -> dict:
     """Carry out a finished plan. Returns what the dashboard should do next (go to a page, show text...)."""
     a = p.action
     if a == "chat":
-        r = start_thread(NewThreadRequest(project="Ask", message=p.text, model="auto", private=p.private))
+        r = start_thread(NewThreadRequest(project="Ask", message=p.text or "What's in this?", files=p.files,
+                                          model="auto", private=p.private))
         return {"go": "ask", "thread_id": r["thread_id"], "message": "Started a new chat."}
     if a == "claude_code":
         _open_claude_code(p.project, p.text)
@@ -1004,10 +1031,12 @@ def _execute(p: command.Plan) -> dict:
         r = brain_learn()
         return {"go": "brain", "message": "Brain gardener is reading the last 7 days."} | r
     if a == "note":
-        path = brain_mod.create_note("notes", p.title, p.text)
+        files = _uploads_only(p.files)
+        body = p.text + ("\n\nAttached: " + ", ".join(f"workspace/ask/{f}" for f in files) if files else "")
+        path = brain_mod.create_note("notes", p.title, body)
         return {"message": f"Saved to the brain: {path}"}
     if a == "todo":
-        item = todo.add(p.text)
+        item = todo.add(p.text, _uploads_only(p.files))
         return {"message": f"Added to your to-do list: {item['text']}"}
     if a == "queue":
         item = endweek.add(p.project, p.text, kind="report", title=p.text[:80])
@@ -1053,8 +1082,10 @@ def todo_done(req: TodoDone):
 @app.post("/api/command")
 def command_decide(req: CommandText):
     """Decide what to do. Runs it straight away unless it needs your OK (then the dashboard asks)."""
+    if not req.text.strip() and not req.files:
+        raise HTTPException(400, "Say or attach something first.")
     try:
-        p = command.decide(req.text)
+        p = command.decide(req.text, _uploads_only(req.files))
     except ValueError as e:
         raise HTTPException(400, str(e))
     if p.needs_ok:
@@ -1066,7 +1097,9 @@ def command_decide(req: CommandText):
 def command_run(req: CommandPlan):
     """Run a plan you OK'd (or changed) in the dashboard."""
     try:
-        p = command.finish(command.Plan(**req.model_dump(), decided_by="you"))
+        p = command.Plan(**req.model_dump(), decided_by="you")
+        p.files = _uploads_only(p.files)
+        p = command.finish(p)
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"plan": p.to_dict(), "done": True, "result": _execute(p)}

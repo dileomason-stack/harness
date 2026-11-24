@@ -16,7 +16,8 @@ from pathlib import Path
 from .config import HARNESS_ROOT
 
 DEST = Path.home() / "Library" / "Mobile Documents" / "com~apple~CloudDocs" / "Harness Backup"
-FOLDERS = ["brain", "threads", "showcase", "changes", "queue", "usage", "runs"]
+FOLDERS = ["brain", "threads", "showcase", "changes", "queue", "usage", "runs",
+           "workspace/ask/uploads"]  # files you attached (phone screenshots etc.)
 STAMP = HARNESS_ROOT / "workspace" / "last_backup.json"
 
 
@@ -35,6 +36,7 @@ def run() -> dict:
     for name in FOLDERS:
         src = HARNESS_ROOT / name
         if src.exists():
+            (DEST / name).mkdir(parents=True, exist_ok=True)
             # -a keeps dates; no --delete, so the backup never loses something you deleted locally
             subprocess.run(["rsync", "-a", f"{src}/", f"{DEST / name}/"], check=True, timeout=300)
             copied.append(name)

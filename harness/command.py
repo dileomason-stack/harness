@@ -47,6 +47,10 @@ class Plan:
     summary: str = ""    # one line in plain words: what will happen
     needs_ok: bool = False
     decided_by: str = ""
+    files: list = None   # attached files (paths under the Ask uploads folder), e.g. phone screenshots
+
+    def __post_init__(self):
+        self.files = list(self.files or [])
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -165,30 +169,35 @@ def finish(p: Plan) -> Plan:
         raise ValueError(f"Which project? Say one of: {', '.join(_project_names())}")
     if p.action == "open" and p.page not in PAGES:
         p.action, p.page = "status", ""
-    if p.action in ("note", "todo", "queue", "edit", "chat") and not p.text.strip():
+    if p.action in ("note", "todo", "queue", "edit", "chat") and not p.text.strip() and not p.files:
         raise ValueError("I need a bit more: what should it say or do?")
     if p.action == "note" and not p.title.strip():
         p.title = p.text.strip().split("\n")[0][:60]
     p.needs_ok = p.action in NEEDS_OK
-    p.summary = _summary(p)
+    p.summary = _summary(p) + (f" (+{len(p.files)} file{'s' if len(p.files) > 1 else ''})" if p.files else "")
     return p
 
 
-def decide(message: str) -> Plan:
-    """Your words -> one Plan. Uses the local model; if it isn't running, treats it as a chat."""
-    message = message.strip()
+def decide(message: str, files: list[str] | None = None) -> Plan:
+    """Your words (+ any attached files) -> one Plan. Uses the local model; if it isn't running, treats it as a chat."""
+    message, files = message.strip(), list(files or [])
+    if not message and files:  # just a screenshot, no words: keep it on the to-do list to look at later
+        return finish(Plan("todo", text=f"Look at the {'file' if len(files) == 1 else 'files'} you sent from your phone",
+                           files=files, decided_by="no words: saved for later"))
     if providers.ollama_available():
         try:
-            d = _ask_local(message)
+            d = _ask_local(message + (f"\n(He attached {len(files)} file(s), e.g. a screenshot.)" if files else ""))
             plan = Plan(**{k: d.get(k, "") or ("" if k != "private" else False) for k in SCHEMA["properties"]},
-                        decided_by="Local")
+                        decided_by="Local", files=files)
             if plan.action == "chat":
                 plan.text = message  # never let the model paraphrase your question
             if plan.action == "open" and re.search(r"claude ?code|terminal", message, re.I):
                 plan.action = "claude_code"  # "open Claude Code on X" means a coding session, not a page
+            if files and plan.action not in ("chat", "note", "todo"):
+                plan.action, plan.text = "chat", message  # only these can use files; a chat can read them
             return finish(plan)
         except ValueError:
             raise
         except Exception:
             pass
-    return finish(Plan("chat", text=message, decided_by="fallback (Local isn't running)"))
+    return finish(Plan("chat", text=message, files=files, decided_by="fallback (Local isn't running)"))

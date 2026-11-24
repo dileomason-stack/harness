@@ -23,7 +23,9 @@ def items() -> list[dict]:
     out = []
     for i, line in enumerate(_lines()):
         if (m := LINE.match(line)):
-            out.append({"id": i, "done": m.group(1) == "x", "text": m.group(2), "added": m.group(3) or ""})
+            text, _, files = m.group(2).partition(" · 📎 ")
+            out.append({"id": i, "done": m.group(1) == "x", "text": text, "added": m.group(3) or "",
+                        "files": [f for f in files.split(", ") if f]})
     return out
 
 
@@ -31,8 +33,10 @@ def open_items() -> list[dict]:
     return [t for t in items() if not t["done"]]
 
 
-def add(text: str) -> dict:
-    text = " ".join(text.split())
+def add(text: str, files: list[str] | None = None) -> dict:
+    text = " ".join(text.split()).replace(" · 📎 ", " - ")
+    if files:  # attached screenshots/files: paths in the Ask uploads folder
+        text += " · 📎 " + ", ".join(files)
     if not text:
         raise ValueError("Nothing to add.")
     PATH.parent.mkdir(parents=True, exist_ok=True)
