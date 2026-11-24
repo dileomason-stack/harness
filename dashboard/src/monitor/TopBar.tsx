@@ -1,24 +1,30 @@
-// The dark top bar shared by Monitor, Ask and Brain.
-import { Bell, BellOff, Brain, GitBranch, History, Hourglass, LayoutDashboard, Megaphone, MessageSquare, Network } from 'lucide-react'
+// The top bar on every page: 4 tabs, the command bar, notifications.
+import { Bell, BellOff, Bot, Brain, Home, MessageSquare } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { CommandBar } from './CommandBar'
 
-export type Page = 'monitor' | 'ask' | 'brain' | 'changes' | 'queue' | 'showcase' | 'agents' | 'history'
+// The 4 tabs, plus 'map' (the 3D view, opened from Home). The old page names still work as links:
+// they open the matching agent on the Agents tab (see App.tsx).
+export type Tab = 'home' | 'ask' | 'agents' | 'brain'
+export type Page = Tab | 'map' | 'monitor' | 'changes' | 'queue' | 'showcase' | 'history'
 
-const TABS: { id: Page; label: string; icon: typeof Brain }[] = [
-  { id: 'monitor', label: 'Monitor', icon: Network },
+const TABS: { id: Tab; label: string; icon: typeof Brain }[] = [
+  { id: 'home', label: 'Home', icon: Home },
   { id: 'ask', label: 'Ask', icon: MessageSquare },
+  { id: 'agents', label: 'Agents', icon: Bot },
   { id: 'brain', label: 'Brain', icon: Brain },
-  { id: 'changes', label: 'Changes', icon: GitBranch },
-  { id: 'queue', label: 'Queue', icon: Hourglass },
-  { id: 'showcase', label: 'Showcase', icon: Megaphone },
-  { id: 'agents', label: 'Agents', icon: LayoutDashboard },
-  { id: 'history', label: 'History', icon: History },
 ]
+
+/** Open one agent on the Agents tab (works from any page). */
+export function openAgent(id: string, onNavigate: (p: Page) => void) {
+  try { localStorage.setItem('agentOpen', id) } catch { /* ignore */ }
+  window.dispatchEvent(new CustomEvent('harness:open-agent', { detail: id }))
+  onNavigate('agents')
+}
 
 export function TopBar({ active, subtitle, onNavigate, children }: {
   active: Page
-  subtitle: string
+  subtitle?: string
   onNavigate: (p: Page) => void
   children?: ReactNode
 }) {
@@ -31,7 +37,6 @@ export function TopBar({ active, subtitle, onNavigate, children }: {
       <div className="flex items-center gap-2">
         <img src="/icon.svg" alt="" className="size-5" />
         <span className="font-mono text-xs font-bold tracking-[0.25em] text-bright">HARNESS</span>
-        <span className="hidden font-mono text-[10px] tracking-[0.2em] text-dim 2xl:inline">// {subtitle}</span>
         <span className="flex items-center gap-1 rounded border border-[#4ade80]/40 px-1.5 font-mono text-[9px] text-[#4ade80]">
           <span className="relative flex size-1.5"><span className="absolute inline-flex size-full animate-ping rounded-full bg-[#4ade80] opacity-75" /><span className="relative size-1.5 rounded-full bg-[#4ade80]" /></span>
           LIVE
@@ -40,7 +45,7 @@ export function TopBar({ active, subtitle, onNavigate, children }: {
       <nav className="flex items-center gap-1">
         {TABS.map(({ id, label, icon: Icon }) => (
           <button key={id} onClick={() => onNavigate(id)}
-            className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+            className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-[13px] font-medium transition ${
               active === id ? 'bg-cyan/10 text-cyan' : 'text-dim hover:text-bright'}`}>
             <Icon className="size-3.5" />{label}
           </button>

@@ -54,7 +54,7 @@ function LiveRun({ runId }: { runId: string }) {
   return <Timeline items={items} />
 }
 
-export function ChangesPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
+export function ChangesPage({ onNavigate, bare = false }: { onNavigate: (p: Page) => void; bare?: boolean }) {
   const [list, refresh] = usePolling(() => fetch('/api/changes').then((r) => r.json() as Promise<Change[]>), 3000)
   const [projects] = usePolling(() => fetch('/api/projects').then((r) => r.json() as Promise<Project[]>), 30000)
   const [selected, setSelected] = useState<string | null>(() => {
@@ -112,9 +112,9 @@ export function ChangesPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
   const gitProjects = (projects ?? []).filter((p) => p.is_git)
   return (
     <div className="monitor flex h-full flex-col font-sans">
-      <TopBar active="changes" subtitle="CHANGES" onNavigate={onNavigate}>
+      {!bare && (<TopBar active="changes" subtitle="CHANGES" onNavigate={onNavigate}>
         <span>{(list ?? []).filter((c) => c.status === 'ready').length} TO REVIEW</span>
-      </TopBar>
+      </TopBar>)}
       <div className="flex min-h-0 flex-1 gap-3 p-3">
         <aside className="flex w-[320px] shrink-0 flex-col gap-3">
           {/* New task */}

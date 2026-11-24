@@ -1020,16 +1020,16 @@ def _execute(p: command.Plan) -> dict:
                             "opened": f"Reopened “{latest.label}” in Terminal."}[where]}
     if a == "edit":
         r = launch(LaunchRequest(project=p.project, prompt=p.text, model="sonnet", edit=True))
-        return {"go": "changes", "message": "Agent is working on its own branch. Review it on Changes when it's done."} | r
+        return {"go": "agents", "agent": "code_change", "message": "Agent is working on its own branch. You'll review it before anything changes."} | r
     if a == "release_check":
         r = release_check(ReleaseRequest(project=p.project))
-        return {"go": "monitor", "message": "Release check started. It'll land in Brain → Release checks."} | r
+        return {"go": "agents", "agent": "release_check", "message": "Release check started. A few minutes."} | r
     if a == "daily_review":
         r = run_review()
-        return {"go": "monitor", "message": "Writing today's review."} | r
+        return {"go": "home", "message": "Writing today's review."} | r
     if a == "learn":
         r = brain_learn()
-        return {"go": "brain", "message": "Brain gardener is reading the last 7 days."} | r
+        return {"go": "agents", "agent": "gardener", "message": "Brain gardener is reading the last 7 days."} | r
     if a == "note":
         files = _uploads_only(p.files)
         body = p.text + ("\n\nAttached: " + ", ".join(f"workspace/ask/{f}" for f in files) if files else "")
@@ -1040,10 +1040,16 @@ def _execute(p: command.Plan) -> dict:
         return {"message": f"Added to your to-do list: {item['text']}"}
     if a == "queue":
         item = endweek.add(p.project, p.text, kind="report", title=p.text[:80])
-        return {"go": "queue", "message": f"Queued for the end of the week: {item['title']}"}
+        return {"go": "agents", "agent": "later", "message": f"Queued for the end of the week: {item['title']}"}
     if a == "showcase":
         r = showcase_run(ShowcaseRun(focus=p.text, project=p.project))
-        return {"go": "showcase", "message": "Drafting LinkedIn, résumé and website text. About a minute."} | r
+        return {"go": "agents", "agent": "showcase", "message": "Drafting LinkedIn, résumé and website text. About a minute."} | r
+    if a == "bug_hunt":
+        r = agents_run("bug_hunter", AgentRun(project=p.project))
+        return {"go": "agents", "agent": "bug_hunter", "message": "Bug hunter is reading the code. A few minutes."} | r
+    if a == "apply":
+        r = agents_run("application", AgentRun(text=p.text, files=p.files))
+        return {"go": "agents", "agent": "application", "message": "Application helper is on it. About a minute."} | r
     if a == "status":
         return {"text": _status_text()}
     if a == "open":
@@ -1103,6 +1109,58 @@ def command_run(req: CommandPlan):
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"plan": p.to_dict(), "done": True, "result": _execute(p)}
+
+
+# ---------- Agents tab: every agent as a card, one Run endpoint ----------
+
+from . import agents  # noqa: E402
+
+manager.on_finish.append(agents.save)
+
+
+class AgentRun(BaseModel):
+    project: str = ""
+    text: str = Field("", max_length=50_000)
+    files: list[str] = []
+
+
+@app.get("/api/agents")
+def agents_list():
+    return agents.cards(manager)
+
+
+@app.post("/api/agents/{agent_id}/run")
+def agents_run(agent_id: str, req: AgentRun):
+    """Run one agent from its card."""
+    try:
+        if agent_id == "daily_review":
+            return run_review()
+        if agent_id == "gardener":
+            return brain_learn()
+        if agent_id == "showcase":
+            return showcase_run(ShowcaseRun(focus=req.text, project=req.project))
+        if agent_id == "release_check":
+            return release_check(ReleaseRequest(project=req.project))
+        if agent_id == "code_change":
+            if not req.text.strip():
+                raise HTTPException(400, "Say what to change.")
+            return launch(LaunchRequest(project=req.project, prompt=req.text, model="sonnet", edit=True,
+                                        max_turns=30, token_budget=400_000))
+        if agent_id == "bug_hunter":
+            cfg = agents.bug_hunt_config(req.project)
+        elif agent_id == "application":
+            files = _uploads_only(req.files)
+            if not req.text.strip() and not files:
+                raise HTTPException(400, "Paste the job posting, a link to it, or attach a screenshot.")
+            cfg = agents.application_config(req.text, files)
+        else:
+            raise HTTPException(404, "No such agent.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    try:
+        return {"run_id": manager.start(cfg).run_id}
+    except TooManyRuns as e:
+        raise HTTPException(429, str(e))
 
 
 manager.on_finish.append(notify.after_run)  # last: everything else is saved before the ping

@@ -3,10 +3,10 @@
 import { CornerDownLeft, Loader2, Sparkles, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Markdown } from '../components/bits'
-import type { Page } from './TopBar'
+import { openAgent, type Page } from './TopBar'
 
 interface Plan { action: string; project: string; text: string; title: string; private: boolean; page: string; summary: string; needs_ok: boolean; decided_by: string }
-interface Result { go?: Page; thread_id?: string; message?: string; text?: string }
+interface Result { go?: Page; agent?: string; thread_id?: string; message?: string; text?: string }
 type Shown = { kind: 'ask'; plan: Plan } | { kind: 'done'; message?: string; text?: string } | { kind: 'error'; message: string } | null
 
 export function CommandBar({ onNavigate }: { onNavigate: (p: Page) => void }) {
@@ -35,7 +35,8 @@ export function CommandBar({ onNavigate }: { onNavigate: (p: Page) => void }) {
       try { localStorage.setItem('askThread', result.thread_id) } catch { /* ignore */ }
       window.dispatchEvent(new CustomEvent('harness:open-thread', { detail: result.thread_id }))
     }
-    if (result.go) onNavigate(result.go)
+    if (result.agent) openAgent(result.agent, onNavigate)
+    else if (result.go) onNavigate(result.go)
     setShown(result.message || result.text ? { kind: 'done', message: result.message, text: result.text } : null)
   }
 

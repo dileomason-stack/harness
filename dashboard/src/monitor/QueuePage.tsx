@@ -36,7 +36,7 @@ const STATUS_STYLE: Record<string, string> = {
   done: 'text-cyan border-cyan/40', failed: 'text-[#ff6b6b] border-[#ff6b6b]/40',
 }
 
-export function QueuePage({ onNavigate }: { onNavigate: (p: Page) => void }) {
+export function QueuePage({ onNavigate, bare = false }: { onNavigate: (p: Page) => void; bare?: boolean }) {
   const [data, refresh] = usePolling(() => fetch('/api/queue').then((r) => r.json() as Promise<QueueData>), 4000)
   const [plan, refreshPlan] = usePolling(() => fetch('/api/plan?refresh=true').then((r) => r.json() as Promise<PlanUsage | null>), 60000)
   const [projects] = usePolling(() => fetch('/api/projects').then((r) => r.json() as Promise<Project[]>), 30000)
@@ -67,9 +67,9 @@ export function QueuePage({ onNavigate }: { onNavigate: (p: Page) => void }) {
   const field = 'w-full rounded-md border border-line bg-black/40 px-2 py-1 text-xs text-bright placeholder:text-dim/70 focus:border-cyan/50 focus:outline-none'
   return (
     <div className="monitor flex h-full flex-col font-sans">
-      <TopBar active="queue" subtitle="END-OF-WEEK QUEUE" onNavigate={onNavigate}>
+      {!bare && (<TopBar active="queue" subtitle="END-OF-WEEK QUEUE" onNavigate={onNavigate}>
         <span>WEEK <span className="text-bright">{plan?.week ? `${Math.round(plan.week.used * 100)}%` : '–'}</span></span>
-      </TopBar>
+      </TopBar>)}
       <div className="flex min-h-0 flex-1 gap-3 p-3">
         <aside className="w-[340px] shrink-0 space-y-3 overflow-y-auto">
           <section className="rounded-xl border border-line bg-panel/80 p-3">

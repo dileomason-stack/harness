@@ -70,7 +70,8 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
 
   return (
     <div className="monitor flex h-full flex-col font-sans">
-      <TopBar active="monitor" subtitle="BRAIN MONITOR" onNavigate={onNavigate}>
+      <TopBar active="home" onNavigate={onNavigate}>
+        <button onClick={() => onNavigate("home")} className="rounded-md border border-line px-2 py-0.5 text-dim hover:text-cyan">← Back to Home</button>
         <span>ACTIVE <span className="text-bright">{overview?.active ?? 0}/2</span></span>
         <span>WEEK <span className="text-bright">{overview?.plan?.week ? `${Math.round(overview.plan.week.used * 100)}%` : '–'}</span></span>
         <span>NEW TOKENS <span className="text-bright">{fmtTokens(overview?.budget.today_new)}</span></span>

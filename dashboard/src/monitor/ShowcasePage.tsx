@@ -36,7 +36,7 @@ function Block({ label, text, children }: { label: string; text: string; childre
   )
 }
 
-export function ShowcasePage({ onNavigate }: { onNavigate: (p: Page) => void }) {
+export function ShowcasePage({ onNavigate, bare = false }: { onNavigate: (p: Page) => void; bare?: boolean }) {
   const [data, refresh] = usePolling(() => fetch('/api/showcase').then((r) => r.json() as Promise<Data>), 4000)
   const [focus, setFocus] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -63,7 +63,7 @@ export function ShowcasePage({ onNavigate }: { onNavigate: (p: Page) => void }) 
 
   return (
     <div className="monitor flex h-full flex-col font-sans">
-      <TopBar active="showcase" subtitle="SHOWCASE" onNavigate={onNavigate} />
+      {!bare && (<TopBar active="showcase" subtitle="SHOWCASE" onNavigate={onNavigate} />)}
       <div className="flex min-h-0 flex-1 gap-3 p-3">
         {/* Left: what to post about */}
         <aside className="w-[300px] shrink-0 space-y-3 overflow-y-auto">

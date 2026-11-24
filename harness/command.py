@@ -7,6 +7,8 @@ The local model (free, private: nothing leaves the Mac just to decide) turns you
   resume         reopen your latest Claude Code session on a project
   edit           a safe edit: an agent changes a project on its own branch, you review before merging
   release_check  check a project is ready to ship
+  bug_hunt       look for bugs in a project's recent changes
+  apply          help with a job application (posting text, link or screenshot)
   daily_review   write today's review now
   learn          brain gardener: suggest what to remember from recent work
   note           save a note to the brain
@@ -29,11 +31,11 @@ from dataclasses import asdict, dataclass
 from . import providers
 from .projects import discover_projects
 
-ACTIONS = ["chat", "claude_code", "resume", "edit", "release_check", "daily_review", "learn",
+ACTIONS = ["chat", "claude_code", "resume", "edit", "release_check", "bug_hunt", "apply", "daily_review", "learn",
            "note", "todo", "queue", "showcase", "status", "open"]
-NEEDS_OK = {"edit", "release_check", "learn", "showcase"}
-NEEDS_PROJECT = {"claude_code", "resume", "edit", "release_check", "queue"}
-PAGES = ["monitor", "ask", "brain", "changes", "queue", "showcase", "agents", "history"]
+NEEDS_OK = {"edit", "release_check", "learn", "showcase", "bug_hunt", "apply"}
+NEEDS_PROJECT = {"claude_code", "resume", "edit", "release_check", "bug_hunt", "queue"}
+PAGES = ["home", "ask", "agents", "brain"]
 
 
 @dataclass
@@ -77,6 +79,8 @@ Actions:
 - resume: continue / reopen / go back to his last Claude Code session on a project. project required.
 - edit: he asks the harness to make a change to a project's code or files FOR him ("have an agent...", "make a branch that...", "go change X"). project required. text = the task.
 - release_check: is a project ready to ship / release / submit to the App Store / TestFlight. project required.
+- bug_hunt: find bugs / check a project for bugs / what might be broken. project required.
+- apply: help with a job or internship application, a cover letter, tailoring his résumé to a posting. text = the posting text or link as-is.
 - daily_review: write or redo today's review / morning brief.
 - learn: update the brain / what should I remember / run the gardener.
 - note: save information/facts to remember (not a task). title = short title, text = the content to save.
@@ -84,7 +88,7 @@ Actions:
 - queue: do something later / at the end of the week / when tokens are spare. project required. text = the task.
 - showcase: draft a LinkedIn post / LinkedIn entry / résumé bullet / website update about his work. project if one is named, text = what to focus on.
 - status: how much usage/tokens are left, what's running, what needs him.
-- open: go to a page OF THE DASHBOARD (monitor, ask, brain, changes, queue, showcase, agents, history). page required.
+- open: go to a page OF THE DASHBOARD (home, ask, agents, brain). page required.
   "open claude code ..." or "open <project>" is NOT this: that's claude_code.
 
 When unsure, use chat. private = true if it involves health, money, grades, passwords or other personal matters.
@@ -104,6 +108,8 @@ EXAMPLES = [
     ("write a linkedin post about the hackathon", {"action": "showcase", "text": "a LinkedIn post about the hackathon"}),
     ("what should I post about this week", {"action": "showcase", "text": "what's worth posting this week"}),
     ("show me the brain", {"action": "open", "page": "brain"}),
+    ("look for bugs in whenworks", {"action": "bug_hunt", "project": "whenworks"}),
+    ("help me apply to this: https://jobs.example.com/123 product intern", {"action": "apply", "text": "https://jobs.example.com/123 product intern"}),
     ("open claude code in the harness and look at the router", {"action": "claude_code", "project": "harness", "text": "look at the router"}),
     ("at the end of the week write tests for the harness", {"action": "queue", "project": "harness", "text": "write tests"}),
 ]
@@ -148,6 +154,8 @@ def _summary(p: Plan) -> str:
         "resume": f"Reopen your latest Claude Code session on {p.project}",
         "edit": f"Agent edits {p.project} on its own branch (Sonnet), you review before merging: “{p.text[:100]}”",
         "release_check": f"Release check on {p.project} (Sonnet, read-only)",
+        "bug_hunt": f"Bug hunter reads {p.project}'s latest changes and lists likely bugs (Sonnet, read-only)",
+        "apply": "Application helper: résumé bullets, cover letter and interview prep for this posting (Sonnet)",
         "daily_review": "Write today's review now (Haiku)",
         "learn": "Brain gardener reads the last 7 days and suggests notes (Sonnet)",
         "note": f"Save a note to the brain: “{p.title}”",
@@ -169,7 +177,7 @@ def finish(p: Plan) -> Plan:
         raise ValueError(f"Which project? Say one of: {', '.join(_project_names())}")
     if p.action == "open" and p.page not in PAGES:
         p.action, p.page = "status", ""
-    if p.action in ("note", "todo", "queue", "edit", "chat") and not p.text.strip() and not p.files:
+    if p.action in ("note", "todo", "queue", "edit", "chat", "apply") and not p.text.strip() and not p.files:
         raise ValueError("I need a bit more: what should it say or do?")
     if p.action == "note" and not p.title.strip():
         p.title = p.text.strip().split("\n")[0][:60]
@@ -193,7 +201,9 @@ def decide(message: str, files: list[str] | None = None) -> Plan:
                 plan.text = message  # never let the model paraphrase your question
             if plan.action == "open" and re.search(r"claude ?code|terminal", message, re.I):
                 plan.action = "claude_code"  # "open Claude Code on X" means a coding session, not a page
-            if files and plan.action not in ("chat", "note", "todo"):
+            if plan.action == "apply":
+                plan.text = message  # keep the posting exactly as pasted
+            if files and plan.action not in ("chat", "note", "todo", "apply"):
                 plan.action, plan.text = "chat", message  # only these can use files; a chat can read them
             return finish(plan)
         except ValueError:

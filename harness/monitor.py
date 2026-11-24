@@ -239,7 +239,8 @@ def overview(manager: RunManager) -> dict:
             thread = threads.get(actor_id)
             a["status"] = "working" if running else ("done" if thread and thread.archived else "waiting")
         else:
-            a["status"] = "running" if running else (meta.get("status") or "done")
+            status = meta.get("status") or "done"
+            a["status"] = "running" if running else ("interrupted" if status == "running" else status)
     for e in log:
         if (a := actors.get(e["actor"])):
             key = {"READ": "reads", "SEARCH": "searches", "WRITE": "writes"}.get(e["action"])
@@ -284,6 +285,11 @@ def overview(manager: RunManager) -> dict:
         if status == "running" and not (live and not live.done):
             status = "interrupted"
         title = {"over_budget": "OVER BUDGET", "error": "RUN ERROR", "interrupted": "INTERRUPTED"}.get(status)
+        # Old news once the same agent has since finished a run fine, or after 12 hours.
+        later_ok = any(m["project"] == meta["project"] and m["started_at"] > meta["started_at"]
+                       and m.get("status") == "done" for m in metas)
+        if title and (later_ok or now - _ts(meta.get("ended_at") or meta["started_at"]) > timedelta(hours=12)):
+            title = None
         if title:
             detail = (f"stopped at {meta.get('tokens_used', 0):,} tokens (budget {meta.get('token_budget', 0):,})"
                       if status == "over_budget" else meta.get("prompt", "")[:90])
