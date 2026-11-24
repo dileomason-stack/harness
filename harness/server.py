@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
 from datetime import datetime
 from pathlib import Path
 
@@ -34,7 +35,7 @@ from .config import HARNESS_ROOT
 from .manager import MAX_CONCURRENT, RunManager, TooManyRuns, load_items, read_meta
 from .projects import Project, discover_projects, get_project
 from .runner import PROFILES, RunConfig, list_runs
-from . import providers, router
+from . import providers, router, sessions
 from .threads import Thread, list_threads, load_thread, new_thread, record_turn, turn_config
 
 app = FastAPI(title="Harness")
@@ -767,10 +768,124 @@ def open_session(session_id: str):
     return {"ok": True, "working": s.status() == "working"}
 
 
-# The built dashboard (dashboard/dist) is served at "/" once it exists.
+manager.on_finish.append(notify.after_run)  # last: everything else is saved before the ping
+
+
+# ---------- Command bar: say what you want, the harness decides what to do ----------
+
+from . import command  # noqa: E402
+
+
+class CommandText(BaseModel):
+    text: str = Field(min_length=1, max_length=50_000)
+
+
+class CommandPlan(BaseModel):
+    action: str
+    project: str = ""
+    text: str = ""
+    title: str = ""
+    private: bool = False
+    page: str = ""
+
+
+def _open_claude_code(project_name: str, first_message: str = "") -> None:
+    """A new Terminal window running Claude Code in the project, optionally with a first message."""
+    import shlex
+    path = get_project(project_name).path
+    cmd = f"cd {shlex.quote(str(path))} && claude" + (f" {shlex.quote(first_message)}" if first_message else "")
+    script = cmd.replace("\\", "\\\\").replace('"', '\\"')
+    subprocess.run(["osascript", "-e", f'tell application "Terminal" to do script "{script}"',
+                    "-e", 'tell application "Terminal" to activate'], check=True, timeout=10)
+
+
+def _status_text() -> str:
+    lines = []
+    p = plan.current() or {}
+    for key, name in (("five_hour", "5-hour window"), ("week", "This week")):
+        if w := p.get(key):
+            at = datetime.fromisoformat(w["resets_at"]).astimezone()
+            if at < datetime.now().astimezone():  # the window reset since the last measurement
+                lines.append(f"- **{name}:** reset at {at:%-I:%M %p}, so close to 0% used")
+            else:
+                lines.append(f"- **{name}:** {round(w['used'] * 100)}% used (resets {at:%a %-I:%M %p})")
+    if not lines:
+        lines.append("- Plan usage: not measured yet (it updates after any Claude run)")
+    running = [m for m in list_runs(50) if m.get("status") == "running" and manager.runs.get(m["run_id"])
+               and not manager.runs[m["run_id"]].done]
+    lines.append(f"- **Running:** {len(running)}" + (" (" + ", ".join(m["project"] for m in running) + ")" if running else ""))
+    ready = [c for c in changes.list_changes() if c["status"] == "ready"]
+    lines.append(f"- **Changes to review:** {len(ready)}")
+    lines.append(f"- **Brain suggestions waiting:** {len(brain_mod.list_suggestions())}")
+    return "\n".join(lines)
+
+
+def _execute(p: command.Plan) -> dict:
+    """Carry out a finished plan. Returns what the dashboard should do next (go to a page, show text...)."""
+    a = p.action
+    if a == "chat":
+        r = start_thread(NewThreadRequest(project="Ask", message=p.text, model="auto", private=p.private))
+        return {"go": "ask", "thread_id": r["thread_id"], "message": "Started a new chat."}
+    if a == "claude_code":
+        _open_claude_code(p.project, p.text)
+        return {"message": f"Opened Claude Code on {p.project} in Terminal."}
+    if a == "resume":
+        own = {m["session_id"] for m in list_runs(1000) if m.get("session_id")}
+        latest = next((s for s in sessions.recent_sessions(hours=24 * 30, exclude=own)
+                       if sessions.main_project(s) == p.project), None)
+        if latest is None:
+            _open_claude_code(p.project)
+            return {"message": f"No recent session on {p.project}, so I opened a new one."}
+        sessions.open_in_terminal(latest)
+        return {"message": f"Reopened “{latest.label}” in Terminal."}
+    if a == "edit":
+        r = launch(LaunchRequest(project=p.project, prompt=p.text, model="sonnet", edit=True))
+        return {"go": "changes", "message": "Agent is working on its own branch. Review it on Changes when it's done."} | r
+    if a == "release_check":
+        r = release_check(ReleaseRequest(project=p.project))
+        return {"go": "monitor", "message": "Release check started. It'll land in Brain → Release checks."} | r
+    if a == "daily_review":
+        r = run_review()
+        return {"go": "monitor", "message": "Writing today's review."} | r
+    if a == "learn":
+        r = brain_learn()
+        return {"go": "brain", "message": "Brain gardener is reading the last 7 days."} | r
+    if a == "note":
+        path = brain_mod.create_note("notes", p.title, p.text)
+        return {"message": f"Saved to the brain: {path}"}
+    if a == "queue":
+        item = endweek.add(p.project, p.text, kind="report", title=p.text[:80])
+        return {"go": "queue", "message": f"Queued for the end of the week: {item['title']}"}
+    if a == "status":
+        return {"text": _status_text()}
+    if a == "open":
+        return {"go": p.page}
+    raise HTTPException(400, f"Unknown action {a!r}")
+
+
+@app.post("/api/command")
+def command_decide(req: CommandText):
+    """Decide what to do. Runs it straight away unless it needs your OK (then the dashboard asks)."""
+    try:
+        p = command.decide(req.text)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if p.needs_ok:
+        return {"plan": p.to_dict(), "done": False}
+    return {"plan": p.to_dict(), "done": True, "result": _execute(p)}
+
+
+@app.post("/api/command/run")
+def command_run(req: CommandPlan):
+    """Run a plan you OK'd (or changed) in the dashboard."""
+    try:
+        p = command.finish(command.Plan(**req.model_dump(), decided_by="you"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"plan": p.to_dict(), "done": True, "result": _execute(p)}
+
+
+# The built dashboard page. Mounted last so it never hides an /api route.
 _dist = HARNESS_ROOT / "dashboard" / "dist"
 if _dist.exists():
     app.mount("/", StaticFiles(directory=_dist, html=True), name="dashboard")
-
-
-manager.on_finish.append(notify.after_run)  # last: everything else is saved before the ping

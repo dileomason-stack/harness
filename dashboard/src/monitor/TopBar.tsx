@@ -1,6 +1,7 @@
 // The dark top bar shared by Monitor, Ask and Brain.
 import { Bell, BellOff, Brain, GitBranch, History, Hourglass, LayoutDashboard, MessageSquare, Network } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
+import { CommandBar } from './CommandBar'
 
 export type Page = 'monitor' | 'ask' | 'brain' | 'changes' | 'queue' | 'agents' | 'history'
 
@@ -29,7 +30,7 @@ export function TopBar({ active, subtitle, onNavigate, children }: {
       <div className="flex items-center gap-2">
         <img src="/icon.svg" alt="" className="size-5" />
         <span className="font-mono text-xs font-bold tracking-[0.25em] text-bright">HARNESS</span>
-        <span className="font-mono text-[10px] tracking-[0.2em] text-dim">// {subtitle}</span>
+        <span className="hidden font-mono text-[10px] tracking-[0.2em] text-dim 2xl:inline">// {subtitle}</span>
         <span className="flex items-center gap-1 rounded border border-[#4ade80]/40 px-1.5 font-mono text-[9px] text-[#4ade80]">
           <span className="relative flex size-1.5"><span className="absolute inline-flex size-full animate-ping rounded-full bg-[#4ade80] opacity-75" /><span className="relative size-1.5 rounded-full bg-[#4ade80]" /></span>
           LIVE
@@ -44,7 +45,8 @@ export function TopBar({ active, subtitle, onNavigate, children }: {
           </button>
         ))}
       </nav>
-      <div className="ml-auto flex items-center gap-4 font-mono text-[11px] text-dim">
+      <div className="flex min-w-[240px] flex-1 justify-center"><CommandBar onNavigate={onNavigate} /></div>
+      <div className="flex items-center gap-4 font-mono text-[11px] text-dim">
         {children}
         {notify !== null && (
           <button onClick={toggle} title={notify ? 'Mac notifications on: a ping when Claude finishes' : 'Mac notifications off'}

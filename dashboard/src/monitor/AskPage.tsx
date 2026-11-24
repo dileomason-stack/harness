@@ -121,6 +121,13 @@ export function AskPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
 
   useEffect(() => { try { if (selected) localStorage.setItem('askThread', selected); else localStorage.removeItem('askThread') } catch { /* ignore */ } }, [selected])
 
+  // The command bar started a chat: open it (also when this page is already showing).
+  useEffect(() => {
+    const open = (e: Event) => setSelected((e as CustomEvent<string>).detail)
+    window.addEventListener('harness:open-thread', open)
+    return () => window.removeEventListener('harness:open-thread', open)
+  }, [])
+
   // Load the open chat, and keep refreshing it while Claude is replying.
   useEffect(() => {
     if (!selected) { setDetail(null); return }
