@@ -221,7 +221,7 @@ def overview(manager: RunManager) -> dict:
             "status": s.status(), "model": s.model, "branch": s.branch, "can_open": True,
             "reads": 0, "searches": 0, "writes": 0,
             "tokens": s.tokens_by_day.get(today, 0), "new_tokens": s.new_tokens_by_day.get(today, 0),
-            "last_prompt": s.last_prompt[:140],
+            "last_prompt": s.last_prompt[:140], "context": s.context,
             "last_at": datetime.fromtimestamp(s.mtime, timezone.utc).isoformat(timespec="seconds"),
         }
     for meta in reversed(metas):  # oldest first, so later runs overwrite "last" fields
@@ -257,6 +257,13 @@ def overview(manager: RunManager) -> dict:
             needs.append({"level": "info", "title": "CLAUDE FINISHED", "subject": s.label,
                           "detail": f"{sessions.main_project(s) or '~'} · you asked: {s.last_prompt[:80]}",
                           "ts": _ts(s.last_turn_end).isoformat(timespec="seconds"), "open": s.session_id})
+    for s in recent:
+        if (s.context >= sessions.CONTEXT_FRESH and s.status() != "working"
+                and now - datetime.fromtimestamp(s.mtime, timezone.utc) < timedelta(hours=6)):
+            needs.append({"level": "warn", "title": "TIME FOR A FRESH CHAT", "subject": s.label,
+                          "detail": f"re-reads {s.context // 1000}k tokens per message · type /handoff, then /clear",
+                          "ts": datetime.fromtimestamp(s.mtime, timezone.utc).isoformat(timespec="seconds"),
+                          "open": s.session_id})
     for a in actor_list:
         if a["kind"] == "chat" and a["status"] == "waiting" and now - _ts(a["last_at"]) < timedelta(hours=6):
             needs.append({"level": "info", "title": "CHAT REPLIED", "subject": a["label"],

@@ -21,6 +21,15 @@ from .config import PROJECTS_DIR
 CLAUDE_PROJECTS = Path.home() / ".claude" / "projects"
 WORKING_SECONDS = 90  # log written this recently = Claude is mid-reply
 
+# How big a conversation is = how much Claude re-reads on EVERY message you send.
+# Past these, a fresh chat (with a short summary carried over) is much cheaper.
+CONTEXT_LONG = 80_000
+CONTEXT_FRESH = 150_000
+
+
+def context_level(tokens: int) -> str:
+    return "fresh" if tokens >= CONTEXT_FRESH else "long" if tokens >= CONTEXT_LONG else "ok"
+
 
 @dataclass
 class Session:
@@ -41,6 +50,7 @@ class Session:
     entries: list[dict] = field(default_factory=list)   # tool calls, oldest first
     tokens_by_day: dict[str, int] = field(default_factory=dict)      # everything processed, incl. cache re-reads
     new_tokens_by_day: dict[str, int] = field(default_factory=dict)  # excluding cache re-reads
+    context: int = 0                  # size of the conversation Claude re-reads on every message (latest)
     _seen_messages: set[str] = field(default_factory=set)
     mtime: float = 0.0
 
@@ -114,6 +124,8 @@ def _process(s: Session, e: dict) -> None:
             day = _local_day(ts)
             s.tokens_by_day[day] = s.tokens_by_day.get(day, 0) + used
             s.new_tokens_by_day[day] = s.new_tokens_by_day.get(day, 0) + used - (u.get("cache_read_input_tokens", 0) or 0)
+            s.context = sum(u.get(k, 0) or 0 for k in ("input_tokens", "cache_creation_input_tokens",
+                                                     "cache_read_input_tokens"))
         for block in msg.get("content") or []:
             if isinstance(block, dict) and block.get("type") == "tool_use":
                 inp = block.get("input") or {}

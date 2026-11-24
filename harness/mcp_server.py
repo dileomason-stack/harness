@@ -42,7 +42,8 @@ def brain_search(query: str) -> str:
 
 @server.tool()
 def brain_read(note: str) -> str:
-    """Read one brain note, e.g. 'me', 'rules', 'projects/HoldThisThought'. Also lists its links."""
+    """Read one brain note, e.g. 'me', 'rules', 'projects/HoldThisThought'. Also lists its links.
+    A project note also includes that project's 2 most recent session summaries (handoffs included)."""
     path = brain.find_note(note)
     if path is None:
         names = ", ".join(brain.rel_of(p) for p in brain.all_notes())
@@ -52,7 +53,13 @@ def brain_read(note: str) -> str:
     footer = ""
     if links or backlinks:
         footer = f"\n\n---\nLinks to: {', '.join(links) or 'none'}\nLinked from: {', '.join(backlinks) or 'none'}"
-    return path.read_text() + footer
+    recent = ""
+    rel = brain.rel_of(path)
+    if rel.startswith("projects/"):  # a project note comes with its latest session summaries / handoffs
+        project = rel.removeprefix("projects/").removesuffix(".md")
+        for p in brain.recent_sessions_for(project, 2):
+            recent += f"\n\n=== Recent session: {brain.rel_of(p)} ===\n{p.read_text()}"
+    return path.read_text() + footer + recent
 
 
 @server.tool()

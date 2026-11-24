@@ -147,7 +147,9 @@ def recent_sessions_for(project: str, count: int = 2) -> list[Path]:
     if not folder.exists():
         return []
     key = f"-{_re.sub(r'[^A-Za-z0-9-]+', '-', project).strip('-')}-".lower()
-    return sorted((p for p in folder.glob("*.md") if key in p.name.lower()), reverse=True)[:count]
+    # newest first by when they were saved (several can share a date)
+    return sorted((p for p in folder.glob("*.md") if key in p.name.lower()),
+                  key=lambda p: p.stat().st_mtime, reverse=True)[:count]
 
 
 def suggest_edit(note: str, content: str, reason: str, mode: str = "append", source: str = "claude-code") -> dict:

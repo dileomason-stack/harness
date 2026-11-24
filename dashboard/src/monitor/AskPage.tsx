@@ -1,6 +1,6 @@
 // Ask: everyday chats (school, writing, research) that remember. Every chat is saved to the brain,
 // and Claude searches past chats and notes when you refer to something from before.
-import { Brain, Cpu, FileText, Globe, Loader2, Lock, MessageSquarePlus, Paperclip, Send, Sparkles, Square, Wrench, X } from 'lucide-react'
+import { Brain, CornerDownRight, Cpu, FileText, Globe, Loader2, Lock, MessageSquarePlus, Paperclip, Send, Sparkles, Square, Wrench, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useRunStream, usePolling } from '../api'
 import { fmtTokens, timeAgo } from '../format'
@@ -19,6 +19,9 @@ interface ThreadSummary {
 }
 interface ThreadDetail extends ThreadSummary {
   turns: { run_id: string; message: string; live: boolean }[]
+  context: number                         // tokens Claude re-reads on every message in this chat
+  context_level: 'ok' | 'long' | 'fresh'
+  carry: string                           // summary carried over from an earlier chat
 }
 
 const MODELS = [
@@ -168,6 +171,21 @@ export function AskPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
     }
   }
 
+  const [freshening, setFreshening] = useState(false)
+  async function startFresh() {
+    if (!selected) return
+    setFreshening(true); setError(null)
+    try {
+      const res = await fetch(`/api/threads/${selected}/fresh`, { method: 'POST' })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) { setError(body.detail ?? 'Could not start a fresh chat.'); return }
+      setSelected(body.thread_id)
+      box.current?.focus()
+    } finally {
+      setFreshening(false)
+    }
+  }
+
   async function stop() {
     if (selected) await fetch(`/api/threads/${selected}/stop`, { method: 'POST' })
   }
@@ -214,6 +232,15 @@ export function AskPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
                   <p className="mt-2 text-sm text-dim">School, writing, research, planning. It remembers your past chats and knows your brain notes.</p>
                 </div>
               )}
+              {detail?.carry && (
+                <div className="rounded-xl border border-cyan/25 bg-cyan/[0.04] p-3">
+                  <div className="mb-1 flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.18em] text-cyan">
+                    <CornerDownRight className="size-3" />Carried over from your last chat
+                  </div>
+                  <div className="text-dim [&_.md]:text-[12px]"><Markdown text={detail.carry} /></div>
+                  <p className="mt-1.5 text-[10px] text-dim/70">This goes along with your first message. The full old chat is still in your brain if you need a detail.</p>
+                </div>
+              )}
               {detail?.turns.map((turn) => (
                 <div key={turn.run_id} className="space-y-3">
                   <div className="flex justify-end">
@@ -229,6 +256,20 @@ export function AskPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
           {/* Composer */}
           <div className="border-t border-line p-3">
             <div className="mx-auto max-w-3xl">
+              {detail && detail.context_level !== 'ok' && !working && (
+                <div className={`mb-2 flex items-center gap-2 rounded-lg border px-3 py-1.5 text-[11px] ${detail.context_level === 'fresh' ? 'border-[#fb923c]/40 bg-[#fb923c]/[0.06] text-[#fb923c]' : 'border-[#f5e663]/30 text-[#f5e663]'}`}>
+                  <span>
+                    {detail.context_level === 'fresh' ? 'Time for a fresh chat: ' : 'This chat is getting long: '}
+                    Claude re-reads {fmtTokens(detail.context)} tokens on every message.
+                  </span>
+                  <button onClick={startFresh} disabled={freshening}
+                    title="Summarizes this chat (on your Mac), starts a new chat from the summary, and archives this one"
+                    className="ml-auto flex shrink-0 items-center gap-1 rounded border border-current px-2 py-0.5 font-semibold hover:bg-white/5 disabled:opacity-50">
+                    {freshening ? <Loader2 className="size-3 animate-spin" /> : <CornerDownRight className="size-3" />}
+                    {freshening ? 'Summarizing…' : 'Start fresh, keep a summary'}
+                  </button>
+                </div>
+              )}
               <div className="rounded-xl border border-line bg-black/30 p-2 focus-within:border-cyan/50"
                 onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); if (e.dataTransfer.files.length) attach(e.dataTransfer.files) }}>
                 {(files.length > 0 || uploading) && (

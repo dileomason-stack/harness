@@ -249,7 +249,15 @@ def _thread_summary(thread: Thread) -> dict:
         "status": status, "messages": len(thread.run_ids),
         "tokens_total": sum(m.get("tokens_used") or 0 for m in metas),
         "last_reply": (last.get("result") or "")[:200], "last_status": last.get("status"),
+        "context": (ctx := _thread_context(thread)), "context_level": sessions.context_level(ctx),
+        "carry": thread.carry if not thread.run_ids else "",
     }
+
+
+def _thread_context(thread: Thread) -> int:
+    """How much Claude re-reads per message in this chat (0 if Claude hasn't answered in it)."""
+    s = sessions.find(thread.session_id)
+    return s.context if s else 0
 
 
 def _get_thread(thread_id: str) -> Thread:
@@ -271,6 +279,8 @@ def _history(thread: Thread) -> list[tuple[str, str]]:
 def _send(thread: Thread, message: str, model: str | None, max_turns: int, token_budget: int,
           files: bool = False, private: bool = False) -> str:
     model = model or thread.model
+    if thread.carry and not thread.run_ids:  # a fresh chat: hand over the summary of the old one
+        message = f"(Picking up from an earlier chat. Summary of it:\n{thread.carry})\n\n{message}"
     allowed = router.CHOICES if thread.project == "Ask" else MODELS
     if model not in allowed:
         raise HTTPException(400, f"Model must be one of {allowed}")
@@ -352,6 +362,40 @@ def stop_thread(thread_id: str):
     if not run_id or not manager.stop(run_id):
         raise HTTPException(404, "Nothing is running in this chat.")
     return {"ok": True}
+
+
+HANDOFF = """Write a handoff note so this conversation can continue in a NEW chat that can't see the old one.
+Include only what's needed to carry on: the goal, key facts and decisions (with numbers, names, dates),
+what's already been done or answered, and open questions / the next step. Plain bullet points, under 250 words.
+Don't add anything that isn't in the conversation."""
+
+
+@app.post("/api/threads/{thread_id}/fresh")
+def fresh_thread(thread_id: str):
+    """Start fresh: summarize this chat, open a new one that starts from the summary, archive the old one.
+    The full old chat stays in the brain (brain/chats/), so "what did we say about..." still finds details."""
+    old = _get_thread(thread_id)
+    if _running_run(old):
+        raise HTTPException(409, "Still replying in this chat. Wait or stop it first.")
+    pairs = _history(old)
+    if not pairs:
+        raise HTTPException(400, "Nothing to carry over yet.")
+    transcript = "\n\n".join(f"YOU: {q}\nASSISTANT: {a}" for q, a in pairs)
+    if len(transcript) > 40_000:  # keep the start (the goal) and the most recent part
+        transcript = transcript[:8_000] + "\n\n[...]\n\n" + transcript[-32_000:]
+    try:  # the local model writes it: free, and private chats stay on the Mac
+        summary, *_ = providers.ask_ollama(HANDOFF, [{"role": "user", "content": transcript}])
+        by = "Local"
+    except Exception:
+        summary = "\n".join(f"- You asked: {q[:300]}\n  Answer: {a[:500]}" for q, a in pairs[-3:])
+        by = "last messages (Local isn't running)"
+    new = new_thread(get_project(old.project), "\u21aa " + old.title.lstrip("\u21aa "), old.model, profile=old.profile)
+    new.title = "\u21aa " + old.title.lstrip("\u21aa ")
+    new.carry = summary.strip()
+    new.save()
+    old.archived = True
+    old.save()
+    return {"thread_id": new.thread_id, "summary": new.carry, "summarized_by": by}
 
 
 @app.patch("/api/threads/{thread_id}")

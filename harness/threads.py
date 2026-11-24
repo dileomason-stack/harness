@@ -46,6 +46,7 @@ class Thread:
     updated_at: str = field(default_factory=_now)
     archived: bool = False
     run_ids: list[str] = field(default_factory=list)
+    carry: str = ""  # summary carried over from an earlier chat ("Start fresh"), sent with the first message
 
     @property
     def path(self) -> Path:
