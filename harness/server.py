@@ -803,13 +803,11 @@ def monitor_projects():
 
 @app.post("/api/sessions/{session_id}/open")
 def open_session(session_id: str):
-    """Resume a Claude Code session in a new Terminal window."""
-    from . import sessions
+    """Show a Claude Code session: its open Terminal tab, the Claude app, or (only if it's not open) a new tab."""
     s = sessions.find(session_id)
     if s is None:
         raise HTTPException(404, "No such Claude Code session.")
-    sessions.open_in_terminal(s)
-    return {"ok": True, "working": s.status() == "working"}
+    return {"ok": True, "where": sessions.open_session(s), "working": s.status() == "working"}
 
 
 manager.on_finish.append(notify.after_run)  # last: everything else is saved before the ping
@@ -880,8 +878,10 @@ def _execute(p: command.Plan) -> dict:
         if latest is None:
             _open_claude_code(p.project)
             return {"message": f"No recent session on {p.project}, so I opened a new one."}
-        sessions.open_in_terminal(latest)
-        return {"message": f"Reopened “{latest.label}” in Terminal."}
+        where = sessions.open_session(latest)
+        return {"message": {"desktop": f"“{latest.label}” is in the Claude app: switched to it.",
+                            "focused": f"“{latest.label}” was already open: brought its tab to the front.",
+                            "opened": f"Reopened “{latest.label}” in Terminal."}[where]}
     if a == "edit":
         r = launch(LaunchRequest(project=p.project, prompt=p.text, model="sonnet", edit=True))
         return {"go": "changes", "message": "Agent is working on its own branch. Review it on Changes when it's done."} | r

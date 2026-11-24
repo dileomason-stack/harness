@@ -77,18 +77,23 @@ final class Bar: NSObject, NSMenuDelegate {
             header.attributedTitle = NSAttributedString(string: "NEEDS YOU", attributes: [
                 .font: NSFont.systemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor])
             menu.addItem(header)
-            for (i, a) in alerts.prefix(12).enumerated() {
-                let row = NSMenuItem(title: "", action: #selector(openAlert(_:)), keyEquivalent: "")
-                row.target = self
-                row.tag = i
-                let title = NSMutableAttributedString(string: (seen.contains(a.key) ? "" : "● "), attributes: [
-                    .foregroundColor: cyan, .font: NSFont.systemFont(ofSize: 11)])
-                title.append(NSAttributedString(string: "\(a.subject)\n", attributes: [.font: NSFont.systemFont(ofSize: 13)]))
-                title.append(NSAttributedString(string: a.title.capitalized + (a.detail.map { " · \(String($0.prefix(60)))" } ?? ""),
-                                                attributes: [.font: NSFont.systemFont(ofSize: 11),
-                                                             .foregroundColor: a.level == "info" ? NSColor.secondaryLabelColor : NSColor.systemOrange]))
-                row.attributedTitle = title
-                menu.addItem(row)
+            for (i, a) in alerts.prefix(10).enumerated() {
+                if i > 0 { menu.addItem(.separator()) }
+                // Line 1: what it is. Lines below: the details, wrapped so nothing gets cut off.
+                let dot = seen.contains(a.key) ? "    " : "●  "
+                let head = NSMutableAttributedString(string: dot, attributes: [.foregroundColor: cyan, .font: NSFont.systemFont(ofSize: 11)])
+                head.append(NSAttributedString(string: a.subject, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]))
+                addRow(menu, head, tag: i, tip: a.detail)
+                let tone: NSColor = a.level == "info" ? .secondaryLabelColor : .systemOrange
+                var lines = [a.title.capitalized]
+                if let d = a.detail { lines += wrap(d, 56).prefix(3) }
+                if a.title == "TIME FOR A FRESH CHAT" {
+                    lines += ["In that chat: /handoff, then /clear, then", "“Continue \(a.subject.prefix(30)) from my last handoff”"]
+                }
+                for line in lines {
+                    addRow(menu, NSAttributedString(string: "      " + line, attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: tone]),
+                           tag: i, tip: a.detail)
+                }
             }
         }
         menu.addItem(.separator())
@@ -103,6 +108,25 @@ final class Bar: NSObject, NSMenuDelegate {
         seen = seen.intersection(current)  // forget things that are no longer waiting
         UserDefaults.standard.set(Array(seen), forKey: "seen")
         draw()
+    }
+
+    func addRow(_ menu: NSMenu, _ title: NSAttributedString, tag: Int, tip: String?) {
+        let row = NSMenuItem(title: "", action: #selector(openAlert(_:)), keyEquivalent: "")
+        row.target = self
+        row.tag = tag
+        row.attributedTitle = title
+        row.toolTip = tip
+        menu.addItem(row)
+    }
+
+    func wrap(_ text: String, _ width: Int) -> [String] {
+        var lines: [String] = [], line = ""
+        for word in text.split(separator: " ") {
+            if line.count + word.count + 1 > width, !line.isEmpty { lines.append(line); line = "" }
+            line += (line.isEmpty ? "" : " ") + word
+        }
+        if !line.isEmpty { lines.append(line) }
+        return lines
     }
 
     @objc func openAlert(_ sender: NSMenuItem) {

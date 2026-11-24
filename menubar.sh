@@ -36,6 +36,7 @@ EOF
 </dict></plist>
 EOF
     launchctl bootout "$TARGET/$LABEL" 2>/dev/null || true
+    for _ in {1..20}; do pgrep -qf "$APP/Contents/MacOS/HarnessBar" || break; sleep 0.25; done  # let the old one exit
     launchctl bootstrap "$TARGET" "$PLIST"
     echo "Menu bar dot is ON (top right of your screen)."
     ;;

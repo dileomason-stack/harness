@@ -207,6 +207,62 @@ def find(session_id: str) -> Session | None:
     return None
 
 
+def _live_terminal_claudes() -> list[dict]:
+    """Claude Code processes running in a terminal: pid, tty, folder, command line."""
+    out = subprocess.run(["ps", "-axo", "pid=,tty=,args="], capture_output=True, text=True, timeout=5).stdout
+    found = []
+    for line in out.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) < 3 or parts[1] in ("??", "-"):
+            continue
+        pid, tty, args = parts
+        if args.split()[0].rsplit("/", 1)[-1] != "claude":
+            continue
+        cwd = subprocess.run(["lsof", "-a", "-p", pid, "-d", "cwd", "-Fn"], capture_output=True, text=True,
+                             timeout=5).stdout
+        folder = next((l[1:] for l in cwd.splitlines() if l.startswith("n")), "")
+        found.append({"pid": pid, "tty": f"/dev/{tty}", "cwd": folder, "args": args})
+    return found
+
+
+def _terminal_tab_for(s: Session) -> str | None:
+    """The tty of the Terminal tab already running this session, if any."""
+    live = _live_terminal_claudes()
+    for p in live:  # started with --resume <id> (or --session-id <id>): certain
+        if s.session_id in p["args"]:
+            return p["tty"]
+    # Otherwise: a plain `claude` in the same folder, if this is the newest session there.
+    same_folder = [p for p in live if s.cwd and p["cwd"] == s.cwd and "--resume" not in p["args"]]
+    if len(same_folder) == 1:
+        newest = max((x for x in recent_sessions(hours=24 * 7) if x.cwd == s.cwd), key=lambda x: x.mtime, default=None)
+        if newest and newest.session_id == s.session_id:
+            return same_folder[0]["tty"]
+    return None
+
+
+def open_session(s: Session) -> str:
+    """Show a session without ever running it twice. Returns where: 'desktop', 'focused' or 'opened'."""
+    if s.entrypoint == "claude-desktop":  # it lives in the Claude app: switch there
+        subprocess.run(["open", "-a", "Claude"], timeout=10)
+        return "desktop"
+    if (tty := _terminal_tab_for(s)):
+        script = f'''tell application "Terminal"
+  repeat with w in windows
+    repeat with t in tabs of w
+      if tty of t is "{tty}" then
+        set selected of t to true
+        set index of w to 1
+      end if
+    end repeat
+  end repeat
+  activate
+end tell'''
+        subprocess.run(["osascript", "-e", script], capture_output=True, timeout=10)
+        return "focused"
+    open_in_terminal(s)
+    return "opened"
+
+
 def open_in_terminal(s: Session) -> None:
     """Resume a session in a new Terminal window: cd <its folder> && claude --resume <id>."""
     folder = s.cwd if s.cwd and os.path.isdir(s.cwd) else str(Path.home())
