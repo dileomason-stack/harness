@@ -5,6 +5,7 @@
   - Brain gardener: once a week (default Sunday 9:00 AM). If that time was missed, it runs at the next
     chance, as long as it hasn't run since.
 Both are skipped while your 5-hour plan window is nearly used up (they try again later).
+Also once a day: a backup of the brain, chats and drafts to iCloud Drive (harness/backup.py, no AI).
 Settings live in workspace/settings.json under "schedule"; change them from the dashboard or the API.
 """
 from __future__ import annotations
@@ -115,6 +116,12 @@ def keep_running(manager, every: float = 60) -> None:
     def loop():
         time.sleep(20)  # let the server finish starting
         while True:
+            try:
+                from . import backup  # once a day, no AI: copy the brain etc. to iCloud Drive
+                if backup.due():
+                    backup.run()
+            except Exception:
+                pass
             try:
                 jobs = due()
                 if jobs and not _plan_nearly_used():

@@ -673,6 +673,21 @@ class ScheduleChange(BaseModel):
     day: str | None = None
 
 
+@app.get("/api/backup")
+def backup_status():
+    from . import backup
+    return backup.last() or {}
+
+
+@app.post("/api/backup")
+def backup_now():
+    from . import backup
+    try:
+        return backup.run()
+    except (RuntimeError, subprocess.SubprocessError) as e:
+        raise HTTPException(500, str(e))
+
+
 @app.get("/api/schedule")
 def schedule_get():
     return {"settings": schedule.settings(), "next": schedule.next_runs()}
