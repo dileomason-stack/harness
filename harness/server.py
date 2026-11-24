@@ -30,6 +30,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import todo
 from .brain import project_note
 from .config import HARNESS_ROOT
 from .manager import MAX_CONCURRENT, RunManager, TooManyRuns, load_items, read_meta
@@ -77,6 +78,18 @@ def projects():
 @app.get("/api/runs")
 def runs(limit: int = 50):
     return [_run_summary(m) for m in list_runs(limit)]
+
+
+@app.get("/api/runs/{run_id}")
+def run_detail(run_id: str):
+    """One run's status and final answer (the phone screen uses this to show chat replies)."""
+    live = manager.runs.get(run_id)
+    meta = (live.meta if live else None) or read_meta(run_id)
+    if not meta:
+        raise HTTPException(404, "No such run.")
+    return {"run_id": run_id, "status": meta.get("status"), "result": meta.get("result") or "",
+            "provider": meta.get("provider") or "Claude", "model": meta.get("model"),
+            "done": not (live and not live.done)}
 
 
 @app.get("/api/models")
@@ -993,6 +1006,9 @@ def _execute(p: command.Plan) -> dict:
     if a == "note":
         path = brain_mod.create_note("notes", p.title, p.text)
         return {"message": f"Saved to the brain: {path}"}
+    if a == "todo":
+        item = todo.add(p.text)
+        return {"message": f"Added to your to-do list: {item['text']}"}
     if a == "queue":
         item = endweek.add(p.project, p.text, kind="report", title=p.text[:80])
         return {"go": "queue", "message": f"Queued for the end of the week: {item['title']}"}
@@ -1004,6 +1020,34 @@ def _execute(p: command.Plan) -> dict:
     if a == "open":
         return {"go": p.page}
     raise HTTPException(400, f"Unknown action {a!r}")
+
+
+class TodoAdd(BaseModel):
+    text: str = Field(..., min_length=1, max_length=500)
+
+
+class TodoDone(BaseModel):
+    id: int
+    done: bool = True
+
+
+@app.get("/api/todo")
+def todo_list():
+    return {"items": todo.items()}
+
+
+@app.post("/api/todo")
+def todo_add(req: TodoAdd):
+    return todo.add(req.text)
+
+
+@app.post("/api/todo/done")
+def todo_done(req: TodoDone):
+    try:
+        todo.set_done(req.id, req.done)
+    except KeyError:
+        raise HTTPException(404, "No such to-do.")
+    return {"items": todo.items()}
 
 
 @app.post("/api/command")

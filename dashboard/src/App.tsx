@@ -13,6 +13,7 @@ import { ChangesPage } from './monitor/ChangesPage'
 import { QueuePage } from './monitor/QueuePage'
 import { ShowcasePage } from './monitor/ShowcasePage'
 import { MonitorPage } from './monitor/MonitorPage'
+import { PhonePage } from './monitor/PhonePage'
 
 const RECENT_MS = 2 * 60 * 60 * 1000 // cards stay on the board for 2 hours unless hidden
 
@@ -25,6 +26,8 @@ function saveHidden(ids: string[]) {
 
 export default function App() {
   const [view, setView] = useState<View>('monitor')
+  // Phones get their own one-thumb screen (unless you asked for the full dashboard).
+  const [phone, setPhone] = useState(() => window.matchMedia('(max-width: 700px)').matches)
   const [project, setProject] = useState('')
   const [openRun, setOpenRun] = useState<string | null>(null)
   const [launched, setLaunched] = useState<string[]>([])
@@ -55,6 +58,7 @@ export default function App() {
     refreshRuns(); refreshStats()
   }
 
+  if (phone) return <PhonePage onDesktop={() => setPhone(false)} />
   if (view === 'monitor') return <MonitorPage onNavigate={setView} />
   if (view === 'ask') return <AskPage onNavigate={setView} />
   if (view === 'brain') return <BrainPage onNavigate={setView} />

@@ -10,6 +10,7 @@ The local model (free, private: nothing leaves the Mac just to decide) turns you
   daily_review   write today's review now
   learn          brain gardener: suggest what to remember from recent work
   note           save a note to the brain
+  todo           add to your to-do list (shows in the daily review until you tick it off)
   queue          add a job to the end-of-week queue
   showcase       draft LinkedIn / résumé / website text about recent work
   status         plan usage, what's running, what needs you
@@ -29,7 +30,7 @@ from . import providers
 from .projects import discover_projects
 
 ACTIONS = ["chat", "claude_code", "resume", "edit", "release_check", "daily_review", "learn",
-           "note", "queue", "showcase", "status", "open"]
+           "note", "todo", "queue", "showcase", "status", "open"]
 NEEDS_OK = {"edit", "release_check", "learn", "showcase"}
 NEEDS_PROJECT = {"claude_code", "resume", "edit", "release_check", "queue"}
 PAGES = ["monitor", "ask", "brain", "changes", "queue", "showcase", "agents", "history"]
@@ -74,7 +75,8 @@ Actions:
 - release_check: is a project ready to ship / release / submit to the App Store / TestFlight. project required.
 - daily_review: write or redo today's review / morning brief.
 - learn: update the brain / what should I remember / run the gardener.
-- note: remember, save, write down, jot something. title = short title, text = the content to save.
+- note: save information/facts to remember (not a task). title = short title, text = the content to save.
+- todo: something HE needs to do later ("remind me to", "I need to", "don't let me forget to", "todo"). text = the task, short, as an instruction to himself.
 - queue: do something later / at the end of the week / when tokens are spare. project required. text = the task.
 - showcase: draft a LinkedIn post / LinkedIn entry / résumé bullet / website update about his work. project if one is named, text = what to focus on.
 - status: how much usage/tokens are left, what's running, what needs him.
@@ -92,6 +94,8 @@ EXAMPLES = [
     ("have an agent add a dark mode toggle to HoldThisThought", {"action": "edit", "project": "HoldThisThought", "text": "add a dark mode toggle"}),
     ("is HoldThisThought ready for testflight?", {"action": "release_check", "project": "HoldThisThought"}),
     ("remember that my econ midterm is Dec 4", {"action": "note", "title": "Econ midterm date", "text": "My econ midterm is Dec 4."}),
+    ("remind me to email my econ professor about the midterm", {"action": "todo", "text": "Email econ professor about the midterm"}),
+    ("i need to renew my parking permit this week", {"action": "todo", "text": "Renew parking permit this week"}),
     ("how much claude do I have left this week", {"action": "status"}),
     ("write a linkedin post about the hackathon", {"action": "showcase", "text": "a LinkedIn post about the hackathon"}),
     ("what should I post about this week", {"action": "showcase", "text": "what's worth posting this week"}),
@@ -143,6 +147,7 @@ def _summary(p: Plan) -> str:
         "daily_review": "Write today's review now (Haiku)",
         "learn": "Brain gardener reads the last 7 days and suggests notes (Sonnet)",
         "note": f"Save a note to the brain: “{p.title}”",
+        "todo": f"Add to your to-do list: “{p.text[:100]}”",
         "queue": f"Add to the end-of-week queue for {p.project}: “{p.text[:100]}”",
         "showcase": "Draft LinkedIn, résumé and website text" + (f" for {p.project}" if p.project else "")
                     + (f": \u201c{p.text[:80]}\u201d" if p.text else "") + " (Sonnet)",
@@ -160,7 +165,7 @@ def finish(p: Plan) -> Plan:
         raise ValueError(f"Which project? Say one of: {', '.join(_project_names())}")
     if p.action == "open" and p.page not in PAGES:
         p.action, p.page = "status", ""
-    if p.action in ("note", "queue", "edit", "chat") and not p.text.strip():
+    if p.action in ("note", "todo", "queue", "edit", "chat") and not p.text.strip():
         raise ValueError("I need a bit more: what should it say or do?")
     if p.action == "note" and not p.title.strip():
         p.title = p.text.strip().split("\n")[0][:60]
