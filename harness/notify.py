@@ -11,7 +11,6 @@ import json
 import subprocess
 import threading
 import time
-from pathlib import Path
 
 from . import sessions
 from .config import HARNESS_ROOT
@@ -63,16 +62,8 @@ def after_run(meta: dict) -> None:
         send("Reviewer finished", f"{project}: verdict is on the Changes tab.")
 
 
-def tab_tint_on() -> bool:
-    """Are the red-tab hooks installed? Then a finished session shows in its Terminal tab instead of a popup."""
-    try:
-        return "attention.sh" in (Path.home() / ".claude" / "settings.json").read_text()
-    except OSError:
-        return False
-
-
 def watch_sessions(every: float = 5) -> None:
-    """Background: notice Claude Code sessions finishing their turn (popup, unless tabs turn red instead)."""
+    """Background: notice Claude Code sessions finishing their turn."""
     def loop():
         last: dict[str, str] = {}
         first = True
@@ -81,8 +72,7 @@ def watch_sessions(every: float = 5) -> None:
                 own = {m["session_id"] for m in list_runs(1000) if m.get("session_id")}
                 for s in sessions.recent_sessions(hours=6, exclude=own):
                     status = s.status()
-                    if (not first and last.get(s.session_id) == "working" and status == "waiting"
-                            and not (s.entrypoint == "cli" and tab_tint_on())):
+                    if not first and last.get(s.session_id) == "working" and status == "waiting":
                         where = sessions.main_project(s) or "Claude Code"
                         send(f"Claude finished · {where}", s.label)
                     last[s.session_id] = status
