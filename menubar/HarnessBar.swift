@@ -16,6 +16,7 @@ struct Alert: Decodable {
     let detail: String?
     let ts: String
     let open: String?      // a Claude Code session to resume in Terminal
+    let handoff: String?   // a long chat the harness can hand off to a fresh one
     let change: String?    // a change waiting on the Changes tab
     var key: String { "\(title)|\(subject)|\(ts)" }
 }
@@ -87,12 +88,18 @@ final class Bar: NSObject, NSMenuDelegate {
                 let tone: NSColor = a.level == "info" ? .secondaryLabelColor : .systemOrange
                 var lines = [a.title.capitalized]
                 if let d = a.detail { lines += wrap(d, 56).prefix(3) }
-                if a.title == "TIME FOR A FRESH CHAT" {
-                    lines += ["In that chat: /handoff, then /clear, then", "“Continue \(a.subject.prefix(30)) from my last handoff”"]
-                }
                 for line in lines {
                     addRow(menu, NSAttributedString(string: "      " + line, attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: tone]),
                            tag: i, tip: a.detail)
+                }
+                if a.handoff != nil {
+                    let row = NSMenuItem(title: "", action: #selector(handOff(_:)), keyEquivalent: "")
+                    row.target = self
+                    row.tag = i
+                    row.attributedTitle = NSAttributedString(string: "      ↻  Hand off for me", attributes: [
+                        .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: cyan])
+                    row.toolTip = "Writes a handoff note to the brain, closes this chat and starts a fresh one that reads it"
+                    menu.addItem(row)
                 }
             }
         }
@@ -127,6 +134,13 @@ final class Bar: NSObject, NSMenuDelegate {
         }
         if !line.isEmpty { lines.append(line) }
         return lines
+    }
+
+    @objc func handOff(_ sender: NSMenuItem) {
+        guard sender.tag < alerts.count, let session = alerts[sender.tag].handoff else { return }
+        var req = URLRequest(url: base.appendingPathComponent("api/sessions/\(session)/handoff"))
+        req.httpMethod = "POST"
+        URLSession.shared.dataTask(with: req) { [weak self] _, _, _ in DispatchQueue.main.async { self?.refresh() } }.resume()
     }
 
     @objc func openAlert(_ sender: NSMenuItem) {

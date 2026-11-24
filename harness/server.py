@@ -825,6 +825,18 @@ def open_session(session_id: str):
     return {"ok": True, "where": sessions.open_session(s), "working": s.status() == "working"}
 
 
+@app.post("/api/sessions/{session_id}/handoff")
+def handoff_session(session_id: str):
+    """Hand off for me: write the handoff note, save it to the brain, start a fresh chat in its place."""
+    from . import handoff
+    try:
+        return handoff.start(session_id)
+    except KeyError:
+        raise HTTPException(404, "No such Claude Code session.")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
 
 
 # ---------- Showcase: drafts for LinkedIn, your résumé and your website ----------

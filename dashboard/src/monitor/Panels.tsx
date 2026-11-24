@@ -1,5 +1,5 @@
 // The Monitor's practical panels: what needs you, your projects, sessions & agents, tokens, recent activity.
-import { Activity, BellRing, FolderGit2, Gauge, GitBranch, Radio, SquareTerminal } from 'lucide-react'
+import { Activity, BellRing, FolderGit2, Gauge, GitBranch, Radio, RefreshCw, SquareTerminal } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useEffect as useEffectR, useState as useStateR } from 'react'
 import { Loader2 as Spin, Newspaper, Play as PlayIcon } from 'lucide-react'
@@ -40,6 +40,18 @@ export function OpenButton({ onClick, label = 'Open' }: { onClick: () => void; l
   )
 }
 
+// One click: Sonnet writes the handoff note, it's saved to the brain, and a fresh chat replaces the old one.
+function HandoffButton({ sessionId }: { sessionId: string }) {
+  const [busy, setBusy] = useStateR(false)
+  return (
+    <button disabled={busy} title="Write a handoff note to the brain, close this chat and start a fresh one that reads it (about one message of usage)"
+      onClick={(e) => { e.stopPropagation(); setBusy(true); fetch(`/api/sessions/${sessionId}/handoff`, { method: 'POST' }).finally(() => setBusy(false)) }}
+      className="flex shrink-0 items-center gap-1 rounded border border-[#fb923c]/50 px-1.5 py-0.5 font-mono text-[9px] text-[#fb923c] hover:bg-[#fb923c]/10 disabled:opacity-50">
+      <RefreshCw className={`size-3 ${busy ? 'animate-spin' : ''}`} />Hand off
+    </button>
+  )
+}
+
 const LEVEL_STYLE: Record<Alert['level'], string> = {
   info: 'border-[#4ade80]/30 text-[#4ade80]',
   warn: 'border-[#fb923c]/30 text-[#fb923c]',
@@ -57,6 +69,7 @@ export function NeedsYouPanel({ items, onOpen, onChange, onQueue, onShowcase }: 
             <div className="flex items-center gap-1.5 font-mono text-[10px] font-semibold">
               {it.title}
               <span className="ml-auto font-normal text-dim">{timeAgo(it.ts)}</span>
+              {it.handoff && <HandoffButton sessionId={it.handoff} />}
               {it.open && <OpenButton onClick={() => onOpen(it.open!)} />}
               {it.change && <OpenButton label="Review" onClick={() => onChange(it.change!)} />}
               {it.queue && <OpenButton label="Queue" onClick={onQueue} />}

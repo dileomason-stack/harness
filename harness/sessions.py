@@ -227,16 +227,22 @@ def _live_terminal_claudes() -> list[dict]:
 
 def _terminal_tab_for(s: Session) -> str | None:
     """The tty of the Terminal tab already running this session, if any."""
+    p = terminal_process_for(s)
+    return p["tty"] if p else None
+
+
+def terminal_process_for(s: Session) -> dict | None:
+    """The claude process (pid, tty) running this session in a Terminal tab, if any."""
     live = _live_terminal_claudes()
     for p in live:  # started with --resume <id> (or --session-id <id>): certain
         if s.session_id in p["args"]:
-            return p["tty"]
+            return p
     # Otherwise: a plain `claude` in the same folder, if this is the newest session there.
     same_folder = [p for p in live if s.cwd and p["cwd"] == s.cwd and "--resume" not in p["args"]]
     if len(same_folder) == 1:
         newest = max((x for x in recent_sessions(hours=24 * 7) if x.cwd == s.cwd), key=lambda x: x.mtime, default=None)
         if newest and newest.session_id == s.session_id:
-            return same_folder[0]["tty"]
+            return same_folder[0]
     return None
 
 
@@ -248,12 +254,14 @@ def open_session(s: Session) -> str:
     if (tty := _terminal_tab_for(s)):
         script = f'''tell application "Terminal"
   repeat with w in windows
+    try
     repeat with t in tabs of w
-      if tty of t is "{tty}" then
+      if tty of t is "{tty}" and (count of processes of t) > 0 then
         set selected of t to true
         set index of w to 1
       end if
     end repeat
+    end try
   end repeat
   activate
 end tell'''

@@ -58,6 +58,7 @@ export interface Alert {
   change?: string // a change waiting for review
   queue?: boolean // the end-of-week offer
   showcase?: string // a project worth posting about
+  handoff?: string
 }
 
 export interface ProjectRow {

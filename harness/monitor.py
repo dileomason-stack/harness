@@ -15,7 +15,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import plan, sessions, usage
+from . import handoff, plan, sessions, usage
 from .config import BRAIN_DIR, PROJECTS_DIR
 from .manager import RunManager, load_items, read_meta
 from .projects import discover_projects
@@ -258,12 +258,22 @@ def overview(manager: RunManager) -> dict:
                           "detail": f"{sessions.main_project(s) or '~'} · you asked: {s.last_prompt[:80]}",
                           "ts": _ts(s.last_turn_end).isoformat(timespec="seconds"), "open": s.session_id})
     for s in recent:
-        if (s.context >= sessions.CONTEXT_FRESH and s.status() != "working"
+        job = handoff.jobs.get(s.session_id, {})
+        ts = datetime.fromtimestamp(s.mtime, timezone.utc).isoformat(timespec="seconds")
+        if job.get("state") == "writing":
+            needs.append({"level": "info", "title": "HANDING OFF…", "subject": s.label, "ts": ts,
+                          "detail": "Sonnet is writing the handoff note; a fresh chat opens when it's saved"})
+        elif job.get("state") == "error" and time.time() - job["finished"] < 3600:
+            needs.append({"level": "error", "title": "HAND-OFF FAILED", "subject": s.label, "ts": ts,
+                          "detail": job["error"] + " · nothing was closed", "open": s.session_id,
+                          "handoff": s.session_id})
+        elif job.get("state") == "done":
+            continue  # moved to a fresh chat
+        elif (s.context >= sessions.CONTEXT_FRESH and s.status() != "working"
                 and now - datetime.fromtimestamp(s.mtime, timezone.utc) < timedelta(hours=6)):
-            needs.append({"level": "warn", "title": "TIME FOR A FRESH CHAT", "subject": s.label,
-                          "detail": f"re-reads {s.context // 1000}k tokens per message · type /handoff, then /clear",
-                          "ts": datetime.fromtimestamp(s.mtime, timezone.utc).isoformat(timespec="seconds"),
-                          "open": s.session_id})
+            needs.append({"level": "warn", "title": "TIME FOR A FRESH CHAT", "subject": s.label, "ts": ts,
+                          "detail": f"re-reads {s.context // 1000}k tokens per message · Hand off moves you to a fresh chat",
+                          "open": s.session_id, "handoff": s.session_id})
     for a in actor_list:
         if a["kind"] == "chat" and a["status"] == "waiting" and now - _ts(a["last_at"]) < timedelta(hours=6):
             needs.append({"level": "info", "title": "CHAT REPLIED", "subject": a["label"],
