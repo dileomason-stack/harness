@@ -89,18 +89,50 @@ SYSTEM = """You are Mason's assistant inside his personal harness (school, writi
 Be concise and practical. Notes from his "brain" (his saved notes and past chats) are included below when
 relevant: use them, and say so when you rely on one. If they don't answer something, say you don't know."""
 
+# Gemini's free tier may use what's sent to improve Google's products, so it gets no brain notes,
+# no to-dos and nothing about his projects: just this line. Questions that need his notes go to
+# Local or Claude instead (see router.py).
+GEMINI_SYSTEM = """You are the assistant of a college student (business major) who also builds software.
+Be concise and practical. You don't have his notes or history; if a question depends on them, say so."""
 
-def build_prompt(message: str, history: list[tuple[str, str]], private: bool) -> tuple[str, list[dict]]:
-    """(system text, messages) with relevant brain notes. Private-safe: the caller decides who gets it."""
-    notes = []
-    me = brain.find_note("me")
-    if me:
-        notes.append(f"--- me.md ---\n{me.read_text()[:2500]}")
-    for hit in brain.search(message, limit=3):
-        path = brain.find_note(hit["note"])
-        if path and path != me:
-            notes.append(f"--- {hit['note']} ---\n{path.read_text()[:2500]}")
-    system = SYSTEM + ("\n\n=== BRAIN NOTES ===\n" + "\n\n".join(notes) if notes else "")
+
+def _recent_work(days: int = 14, limit: int = 6) -> str:
+    """Projects he worked on lately (newest first), from the brain's session notes."""
+    import re
+    folder = brain.BRAIN_DIR / "sessions"
+    if not folder.exists():
+        return ""
+    cutoff, seen = time.time() - days * 86400, {}
+    for p in sorted(folder.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True):
+        if p.stat().st_mtime < cutoff or len(seen) >= limit:
+            break
+        m = re.match(r"\d{4}-\d{2}-\d{2}-(.+?)-", p.name)
+        if m and m.group(1) not in seen:
+            title = p.read_text().split("\n", 1)[0].lstrip("# ").strip()
+            seen[m.group(1)] = f"- {m.group(1)}: {title} ({time.strftime('%b %d', time.localtime(p.stat().st_mtime))})"
+    return "\n".join(seen.values())
+
+
+def build_prompt(message: str, history: list[tuple[str, str]], private: bool,
+                 provider: str = "ollama") -> tuple[str, list[dict]]:
+    """(system text, messages). Local gets his brain context; Gemini gets none of it."""
+    if provider == "gemini":
+        system = GEMINI_SYSTEM
+    else:
+        from . import todo
+        notes = []
+        me = brain.find_note("me")
+        if me:
+            notes.append(f"--- me.md ---\n{me.read_text()[:2500]}")
+        if (recent := _recent_work()):
+            notes.append(f"--- what he's worked on lately ---\n{recent}")
+        if (todos := todo.open_items()):
+            notes.append("--- his to-do list ---\n" + "\n".join(f"- {x['text']} (added {x['added']})" for x in todos[:15]))
+        for hit in brain.search(message, limit=3):
+            path = brain.find_note(hit["note"])
+            if path and path != me:
+                notes.append(f"--- {hit['note']} ---\n{path.read_text()[:2500]}")
+        system = SYSTEM + ("\n\n=== BRAIN NOTES ===\n" + "\n\n".join(notes) if notes else "")
     messages = []
     for q, a in history[-6:]:  # the conversation so far (last 6 exchanges)
         messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
@@ -168,7 +200,7 @@ def run(provider: str, message: str, history: list[tuple[str, str]], private: bo
     started = time.time()
     if provider == "gemini" and private:
         raise RuntimeError("Refusing to send a private chat to Gemini's free tier.")
-    system, messages = build_prompt(message, history, private)
+    system, messages = build_prompt(message, history, private, provider)
     if provider == "ollama":
         text, tin, tout = ask_ollama(system, messages)
         model = OLLAMA_MODEL
