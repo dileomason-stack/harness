@@ -94,6 +94,7 @@ EXAMPLES = [
     ("remember that my econ midterm is Dec 4", {"action": "note", "title": "Econ midterm date", "text": "My econ midterm is Dec 4."}),
     ("how much claude do I have left this week", {"action": "status"}),
     ("write a linkedin post about the hackathon", {"action": "showcase", "text": "a LinkedIn post about the hackathon"}),
+    ("what should I post about this week", {"action": "showcase", "text": "what's worth posting this week"}),
     ("show me the brain", {"action": "open", "page": "brain"}),
     ("open claude code in the harness and look at the router", {"action": "claude_code", "project": "harness", "text": "look at the router"}),
     ("at the end of the week write tests for the harness", {"action": "queue", "project": "harness", "text": "write tests"}),
