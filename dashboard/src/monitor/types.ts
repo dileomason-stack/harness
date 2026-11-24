@@ -57,6 +57,7 @@ export interface Alert {
   open?: string // a Claude Code session id that can be resumed
   change?: string // a change waiting for review
   queue?: boolean // the end-of-week offer
+  showcase?: string // a project worth posting about
 }
 
 export interface ProjectRow {

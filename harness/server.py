@@ -810,7 +810,76 @@ def open_session(session_id: str):
     return {"ok": True, "where": sessions.open_session(s), "working": s.status() == "working"}
 
 
-manager.on_finish.append(notify.after_run)  # last: everything else is saved before the ping
+
+
+# ---------- Showcase: drafts for LinkedIn, your résumé and your website ----------
+
+from . import showcase  # noqa: E402
+
+manager.on_finish.append(showcase.save)
+
+
+class ShowcaseRun(BaseModel):
+    focus: str = Field("", max_length=2_000)
+    project: str = ""
+
+
+class ShowcaseStatus(BaseModel):
+    status: str
+
+
+def _showcase_running() -> str | None:
+    for m in list_runs(30):
+        live = manager.runs.get(m["run_id"])
+        if m["project"] == showcase.SHOWCASE.name and live and not live.done:
+            return m["run_id"]
+    return None
+
+
+@app.get("/api/showcase")
+def showcase_list():
+    return {"items": [i for i in showcase.items() if i["status"] != "dismissed"],
+            "nudges": showcase.nudges(), "running": _showcase_running()}
+
+
+@app.post("/api/showcase/run")
+def showcase_run(req: ShowcaseRun):
+    if _showcase_running():
+        raise HTTPException(409, "Already drafting. It takes a minute or two.")
+    project = ""
+    if req.project:
+        try:
+            project = get_project(req.project).name
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    try:
+        live = manager.start(showcase.config(req.focus, project))
+    except TooManyRuns as e:
+        raise HTTPException(429, str(e))
+    return {"run_id": live.run_id}
+
+
+@app.post("/api/showcase/{item_id}/status")
+def showcase_status(item_id: str, req: ShowcaseStatus):
+    try:
+        return showcase.set_status(item_id, req.status)
+    except KeyError:
+        raise HTTPException(404, "No such draft.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/showcase/{item_id}/website")
+def showcase_website(item_id: str):
+    """Safe edit on the website: its own branch, you review it on Changes before it goes anywhere."""
+    try:
+        item = showcase.get(item_id)
+    except KeyError:
+        raise HTTPException(404, "No such draft.")
+    r = launch(LaunchRequest(project=showcase.WEBSITE, prompt=showcase.website_task(item), model="sonnet", edit=True))
+    item["change_id"] = r["change_id"]
+    showcase._save(item)
+    return r
 
 
 # ---------- Command bar: say what you want, the harness decides what to do ----------
@@ -900,6 +969,9 @@ def _execute(p: command.Plan) -> dict:
     if a == "queue":
         item = endweek.add(p.project, p.text, kind="report", title=p.text[:80])
         return {"go": "queue", "message": f"Queued for the end of the week: {item['title']}"}
+    if a == "showcase":
+        r = showcase_run(ShowcaseRun(focus=p.text, project=p.project))
+        return {"go": "showcase", "message": "Drafting LinkedIn, résumé and website text. About a minute."} | r
     if a == "status":
         return {"text": _status_text()}
     if a == "open":
@@ -928,6 +1000,8 @@ def command_run(req: CommandPlan):
         raise HTTPException(400, str(e))
     return {"plan": p.to_dict(), "done": True, "result": _execute(p)}
 
+
+manager.on_finish.append(notify.after_run)  # last: everything else is saved before the ping
 
 # The built dashboard page. Mounted last so it never hides an /api route.
 _dist = HARNESS_ROOT / "dashboard" / "dist"

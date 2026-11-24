@@ -11,6 +11,7 @@ The local model (free, private: nothing leaves the Mac just to decide) turns you
   learn          brain gardener: suggest what to remember from recent work
   note           save a note to the brain
   queue          add a job to the end-of-week queue
+  showcase       draft LinkedIn / résumé / website text about recent work
   status         plan usage, what's running, what needs you
   open           go to a page of the dashboard
 
@@ -28,10 +29,10 @@ from . import providers
 from .projects import discover_projects
 
 ACTIONS = ["chat", "claude_code", "resume", "edit", "release_check", "daily_review", "learn",
-           "note", "queue", "status", "open"]
-NEEDS_OK = {"edit", "release_check", "learn"}
+           "note", "queue", "showcase", "status", "open"]
+NEEDS_OK = {"edit", "release_check", "learn", "showcase"}
 NEEDS_PROJECT = {"claude_code", "resume", "edit", "release_check", "queue"}
-PAGES = ["monitor", "ask", "brain", "changes", "queue", "agents", "history"]
+PAGES = ["monitor", "ask", "brain", "changes", "queue", "showcase", "agents", "history"]
 
 
 @dataclass
@@ -75,8 +76,9 @@ Actions:
 - learn: update the brain / what should I remember / run the gardener.
 - note: remember, save, write down, jot something. title = short title, text = the content to save.
 - queue: do something later / at the end of the week / when tokens are spare. project required. text = the task.
+- showcase: draft a LinkedIn post / LinkedIn entry / résumé bullet / website update about his work. project if one is named, text = what to focus on.
 - status: how much usage/tokens are left, what's running, what needs him.
-- open: go to a page OF THE DASHBOARD (monitor, ask, brain, changes, queue, agents, history). page required.
+- open: go to a page OF THE DASHBOARD (monitor, ask, brain, changes, queue, showcase, agents, history). page required.
   "open claude code ..." or "open <project>" is NOT this: that's claude_code.
 
 When unsure, use chat. private = true if it involves health, money, grades, passwords or other personal matters.
@@ -91,6 +93,7 @@ EXAMPLES = [
     ("is HoldThisThought ready for testflight?", {"action": "release_check", "project": "HoldThisThought"}),
     ("remember that my econ midterm is Dec 4", {"action": "note", "title": "Econ midterm date", "text": "My econ midterm is Dec 4."}),
     ("how much claude do I have left this week", {"action": "status"}),
+    ("write a linkedin post about the hackathon", {"action": "showcase", "text": "a LinkedIn post about the hackathon"}),
     ("show me the brain", {"action": "open", "page": "brain"}),
     ("open claude code in the harness and look at the router", {"action": "claude_code", "project": "harness", "text": "look at the router"}),
     ("at the end of the week write tests for the harness", {"action": "queue", "project": "harness", "text": "write tests"}),
@@ -140,6 +143,8 @@ def _summary(p: Plan) -> str:
         "learn": "Brain gardener reads the last 7 days and suggests notes (Sonnet)",
         "note": f"Save a note to the brain: “{p.title}”",
         "queue": f"Add to the end-of-week queue for {p.project}: “{p.text[:100]}”",
+        "showcase": "Draft LinkedIn, résumé and website text" + (f" for {p.project}" if p.project else "")
+                    + (f": \u201c{p.text[:80]}\u201d" if p.text else "") + " (Sonnet)",
         "status": "Show plan usage and what's going on",
         "open": f"Go to {p.page.capitalize()}",
     }[p.action]

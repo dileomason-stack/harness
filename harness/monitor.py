@@ -294,6 +294,11 @@ def overview(manager: RunManager) -> dict:
                           "subject": f"{c['project']}: {' '.join(c['task'].split())[:60]}",
                           "detail": f"{c.get('stats') or ''}" + (f" · reviewer: {verdict.replace('_', ' ')}" if verdict else ""),
                           "ts": c.get("finished_at") or c["created_at"], "change": c["id"]})
+    from . import showcase  # here to avoid a circular import
+    for n in showcase.nudges()[:2]:
+        needs.append({"level": "info", "title": "NOT POSTED YET", "subject": n["project"],
+                      "detail": f"{n['commits']} commits lately and nothing on LinkedIn · Showcase can draft it",
+                      "ts": (now - timedelta(days=1)).isoformat(timespec="seconds"), "showcase": n["project"]})
     if manager.active_count() >= 2:
         needs.append({"level": "warn", "title": "AT LIMIT", "subject": "2 / 2 harness agents running",
                       "detail": "new launches wait until one finishes", "ts": now.isoformat(timespec="seconds")})

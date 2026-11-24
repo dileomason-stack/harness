@@ -21,3 +21,4 @@ queue/
 .env
 *.tsbuildinfo
 menubar/build/
+showcase/

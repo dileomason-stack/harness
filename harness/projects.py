@@ -34,6 +34,9 @@ def get_project(name: str) -> Project:
     if name.lower() == "brain gardener":
         from .gardener import GARDENER
         return GARDENER
+    if name.lower() == "showcase":
+        from .showcase import SHOWCASE
+        return SHOWCASE
     if name.lower() == "daily review":
         from .review import REVIEW
         return REVIEW

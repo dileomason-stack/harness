@@ -46,7 +46,7 @@ const LEVEL_STYLE: Record<Alert['level'], string> = {
   error: 'border-[#ff6b6b]/40 text-[#ff6b6b]',
 }
 
-export function NeedsYouPanel({ items, onOpen, onChange, onQueue }: { items: Alert[]; onOpen: (sessionId: string) => void; onChange: (id: string) => void; onQueue: () => void }) {
+export function NeedsYouPanel({ items, onOpen, onChange, onQueue, onShowcase }: { items: Alert[]; onOpen: (sessionId: string) => void; onChange: (id: string) => void; onQueue: () => void; onShowcase: () => void }) {
   return (
     <Panel title="Needs you" icon={<BellRing className="size-3" />}
       right={items.length ? <span className="rounded-full bg-[#4ade80] px-1.5 font-mono text-[9px] text-black">{items.length}</span> : 'nothing'}>
@@ -60,6 +60,7 @@ export function NeedsYouPanel({ items, onOpen, onChange, onQueue }: { items: Ale
               {it.open && <OpenButton onClick={() => onOpen(it.open!)} />}
               {it.change && <OpenButton label="Review" onClick={() => onChange(it.change!)} />}
               {it.queue && <OpenButton label="Queue" onClick={onQueue} />}
+              {it.showcase && <OpenButton label="Draft" onClick={onShowcase} />}
             </div>
             <div className="truncate text-[11px] font-medium text-bright">{it.subject}</div>
             <div className="truncate text-[10px] text-dim">{it.detail}</div>

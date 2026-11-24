@@ -1,9 +1,9 @@
 // The dark top bar shared by Monitor, Ask and Brain.
-import { Bell, BellOff, Brain, GitBranch, History, Hourglass, LayoutDashboard, MessageSquare, Network } from 'lucide-react'
+import { Bell, BellOff, Brain, GitBranch, History, Hourglass, LayoutDashboard, Megaphone, MessageSquare, Network } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { CommandBar } from './CommandBar'
 
-export type Page = 'monitor' | 'ask' | 'brain' | 'changes' | 'queue' | 'agents' | 'history'
+export type Page = 'monitor' | 'ask' | 'brain' | 'changes' | 'queue' | 'showcase' | 'agents' | 'history'
 
 const TABS: { id: Page; label: string; icon: typeof Brain }[] = [
   { id: 'monitor', label: 'Monitor', icon: Network },
@@ -11,6 +11,7 @@ const TABS: { id: Page; label: string; icon: typeof Brain }[] = [
   { id: 'brain', label: 'Brain', icon: Brain },
   { id: 'changes', label: 'Changes', icon: GitBranch },
   { id: 'queue', label: 'Queue', icon: Hourglass },
+  { id: 'showcase', label: 'Showcase', icon: Megaphone },
   { id: 'agents', label: 'Agents', icon: LayoutDashboard },
   { id: 'history', label: 'History', icon: History },
 ]

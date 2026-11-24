@@ -88,7 +88,7 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
             <ReviewPanel onOpenNote={(note) => { try { localStorage.setItem('brainOpen', note) } catch { /* ignore */ } onNavigate('brain') }} />
             <NeedsYouPanel items={overview.needs_you} onOpen={openSession}
               onChange={(id) => { try { localStorage.setItem('changeOpen', id) } catch { /* ignore */ } onNavigate('changes') }}
-              onQueue={() => onNavigate('queue')} />
+              onQueue={() => onNavigate('queue')} onShowcase={() => onNavigate('showcase')} />
             <ActorsPanel actors={actors} selected={actorFilter} onOpen={openSession}
               onSelect={(a) => setActorFilter(actorFilter === a.id ? null : a.id)} />
             <BudgetPanel b={overview.budget} plan={overview.plan} />
