@@ -3,7 +3,7 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { History, Loader2, Plus, RefreshCw, RotateCcw, SquareTerminal, X } from 'lucide-react'
+import { History, Loader2, Plus, RefreshCw, SquareTerminal, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { usePolling } from '../api'
 import { timeAgo } from '../format'
@@ -62,10 +62,9 @@ function TermView({ id, active }: { id: string; active: boolean }) {
   return <div ref={box} className={`absolute inset-0 p-2 ${active ? '' : 'invisible'}`} />
 }
 
-// One color per chat: green = Claude is working, yellow = your turn, red = too long (hand it off), gray = closed.
+// One color per chat: green = Claude is working, yellow = your turn, red = too long (hand it off).
 const LONG = 80_000
 function state(t: Tab): { color: string; text: string; pulse?: boolean } {
-  if (!t.alive) return { color: '#5b6b7a', text: 'Closed' }
   if (t.status === 'working') return { color: '#4ade80', text: 'Working', pulse: true }
   if (t.context >= LONG) return { color: '#ff5d5d', text: 'Getting long: hand it off' }
   return { color: '#ffb020', text: 'Your turn' }
@@ -138,18 +137,17 @@ export function CodePage(_: { onNavigate: (p: Page) => void }) {
   const [active, setActive] = useState<string | null>(loadActive)
   const [adding, setAdding] = useState(false)
   const [handing, setHanding] = useState(false)
-  const list = tabs ?? []
+  const list = (tabs ?? []).filter((t) => t.alive)  // closed chats just disappear; continue one from + → recent
   const current = list.find((t) => t.id === active) ?? list[list.length - 1] ?? null
 
   useEffect(() => { try { if (current) localStorage.setItem('codeTab', current.id) } catch { /* */ } }, [current])
-  useEffect(() => { if (tabs && tabs.length === 0) setAdding(true) }, [tabs])
+  useEffect(() => { if (tabs && list.length === 0) setAdding(true) }, [tabs])
 
   async function close(id: string) {
     await fetch(`/api/tabs/${id}`, { method: 'DELETE' })
     if (active === id) setActive(null)
     refresh()
   }
-  async function reopen(id: string) { await post(`/api/tabs/${id}/reopen`); refresh() }
   async function handOff(t: Tab) {
     setHanding(true)
     await post(`/api/sessions/${t.session_id}/handoff`).catch(() => {})
@@ -195,9 +193,6 @@ export function CodePage(_: { onNavigate: (p: Page) => void }) {
                   className="flex items-center gap-1 rounded-md border border-line px-2 py-1 hover:text-bright disabled:opacity-50">
                   {handing ? <Loader2 className="size-3 animate-spin" /> : <RefreshCw className="size-3" />}Hand off
                 </button>
-              )}
-              {!current.alive && (
-                <button onClick={() => reopen(current.id)} className="flex items-center gap-1 rounded-md bg-cyan px-2 py-1 font-semibold text-black"><RotateCcw className="size-3" />Reopen</button>
               )}
             </div>
           </div>
