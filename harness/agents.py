@@ -145,11 +145,22 @@ def house_config(wish: str = "") -> RunConfig:
 === WHAT HE WANTS ===
 {wish}
 
-=== HOW TO SEARCH ===
-Use WebSearch, then WebFetch the listing pages. Good places: Craigslist SLO housing, Zillow, Trulia, Redfin rentals,
-Apartments.com, HotPads, Rent.com, local property managers (e.g. Mid-State Properties, Patrick Smith Property Management,
-Farrell Smyth, Ralph Arthur Rentals, Rental Solutions SLO, Cal Poly's off-campus housing board). Some big sites block
-fetching: if a page won't load, use what the search result shows or move on; don't burn turns retrying.
+=== WHERE TO LOOK (in this order; these pages open fine with WebFetch) ===
+1. California West (Cal West), the big SLO student-rental manager. Office (805) 543-9119, slo@california-west.com.
+   - Listings, already filtered to 3+ bedrooms in SLO (shows the lease start date, e.g. "Available 8/6/27"):
+     https://californiawestinc.appfolio.com/listings/listings?filters%5Bbedrooms%5D=3&filters%5Bcities%5D%5B%5D=San+Luis+Obispo
+   - This week's showings (they post the coming week on Fridays): https://www.california-west.com/ (front page,
+     "SLO Office Showings") and https://www.california-west.com/rentals_slo_showtimes.php
+2. Other SLO managers that use AppFolio have the same kind of page at https://<name>.appfolio.com/listings/listings.
+   Find them with WebSearch (e.g. "appfolio.com/listings San Luis Obispo") and check any that turn up.
+3. Craigslist: https://slo.craigslist.org/search/apa?min_bedrooms=3 then open promising posts. Look in the post text
+   for a phone number or email; Craigslist hides some behind a button, so say "reply through Craigslist" if none.
+4. Zillow blocks direct reading: use WebSearch (e.g. site:zillow.com San Luis Obispo 3 bedroom house rent 2027) and
+   use what the results show. Same for Apartments.com / Redfin if they refuse.
+5. Zumper, HotPads, the Cal Poly off-campus board (https://findoffcampushousing.calpoly.edu/listing), and managers
+   like Mid-State, SLORIGHT, Haven Properties, Farrell Smyth, Patrick Smith, Rental Solutions.
+Facebook (Marketplace and the SLO / Cal Poly housing groups) needs a login, so you can't see it; skip it.
+If a page won't load, move on; don't burn turns retrying.
 
 Distance: Cal Poly is at the north end of SLO (Grand Ave / Highland Dr entrances). Walk/bike-friendly areas include
 Alta Vista, Monterey Heights, the Foothill Blvd / Ferrini area, Cerro Romauldo, downtown and the Mill St / Murray St area.
@@ -157,10 +168,12 @@ Farther but bikeable: Laguna Lake, south of downtown, Johnson Ave. Estimate mile
 streets; say "about" and never invent an address.
 
 Timing matters: he wants a lease that STARTS next summer (see the wishlist), not now. Places available now or this
-winter are useless to him; leave them out (at most mention one or two in Market check as price reference). Look for
-pre-leasing: "available June/July/August 2027", "pre-leasing for 2027-28", "next school year", and SLO property managers
-that list student houses months ahead (many post in January to March). If few or none are listed yet, say so plainly,
-name which managers or sites to check back on and roughly when, and keep the list short rather than padding it.
+winter are useless to him; leave them out. Look for lease dates like 6/27, 7/27, 8/27 or "2027-28 school year".
+If few are listed yet, say so plainly and keep the list short rather than padding it.
+
+Contact info matters most: Mason will CALL, because messages on Zillow/Craigslist often go unread. For every place,
+find who manages it and their phone number (and email if shown). If the listing has no number, look up the
+management company's office number on its own website. Never guess or make up a number; write "not found" instead.
 
 Only real, currently listed places you actually saw. Never make up a price, address or link. If the budget isn't set,
 show a range and note it.
@@ -171,18 +184,51 @@ Mark anything not in that list as NEW.
 
 Write markdown:
 # House hunt · {date.today():%b %d}
+## Showings this week
+(Cal West's posted showings, plus any others you found, ONLY for places on your list below: day, time, address.
+Showings are short and they don't wait for latecomers. "None posted for these yet" if so)
 ## Best matches
 (up to 8, best first. Each: **address or cross streets**, beds/baths, price per month (and per person for 3-4 people),
-about how far from Cal Poly and by bike in minutes, lease start date (must be summer), one line on why it's good or the catch, NEW if new,
-and the link)
+about how far from Cal Poly and by bike in minutes, lease start date (must be summer), one line on why it's good or
+the catch, NEW if new, **Call: company, phone, email**, and the link)
 ## Close, but
 (up to 4 that miss one thing, e.g. 2 bedrooms + a den, or 3 miles out; say what they miss)
 ## Market check
 (2-3 lines: what 3-bedroom houses near Cal Poly go for right now, and how fast they go)
 ## Next steps
-(2-3 concrete things to do this week, like which ones to email first and what to ask)"""
+(2-3 concrete things to do this week: who to call first and what to ask)
+## Call list
+(a markdown table of every place above, with these exact columns:
+| Address | Rent | Lease starts | Who | Phone | Email | Link |)"""
     return RunConfig(project=ASK, prompt=prompt, model="sonnet", max_turns=30, profile="ask",
                      token_budget=400_000, use_brain=False)
+
+
+CALL_LIST = BRAIN_DIR / "housing" / "call-list.md"
+CALL_HEADER = "| Address | Rent | Lease starts | Who | Phone | Email | Link | First seen |\n|---|---|---|---|---|---|---|---|"
+
+
+def _update_call_list(report: str) -> int:
+    """Keep one running phone list across searches: new places are added, known ones get fresh details."""
+    section = report.split("## Call list", 1)[1] if "## Call list" in report else ""
+    rows = [r for r in section.splitlines() if r.strip().startswith("|") and not re.match(r"^\|\s*(-|Address)", r.strip())]
+    if not rows:
+        return 0
+    known: dict[str, str] = {}
+    if CALL_LIST.exists():
+        for line in CALL_LIST.read_text().splitlines():
+            if line.startswith("|") and not re.match(r"^\|\s*(-|Address)", line):
+                known[line.split("|")[1].strip().lower()] = line
+    for r in rows:
+        cells = [c.strip() for c in r.strip().strip("|").split("|")][:7]
+        cells += [""] * (7 - len(cells))
+        key = cells[0].lower()
+        first = known[key].rstrip(" |").rsplit("|", 1)[-1].strip() if key in known else f"{date.today():%b %d}"
+        known[key] = "| " + " | ".join(cells + [first]) + " |"
+    CALL_LIST.parent.mkdir(parents=True, exist_ok=True)
+    CALL_LIST.write_text("# Houses to call\n\nEvery place the House hunter has found, with who to call. "
+                         "Newest details win.\n\n" + CALL_HEADER + "\n" + "\n".join(known.values()) + "\n")
+    return len(rows)
 
 
 # ---------- saving their reports to the brain ----------
@@ -203,6 +249,7 @@ def save(meta: dict) -> str | None:
         folder, name = BRAIN_DIR / "applications", f"{date.today().isoformat()}-{_slug(title)}"
     elif prompt.startswith(HOUSE_MARK):
         folder, name = BRAIN_DIR / "housing", f"{date.today().isoformat()}-search"
+        _update_call_list(result)
     else:
         return None
     folder.mkdir(parents=True, exist_ok=True)
@@ -223,7 +270,7 @@ AGENTS = [
     {"id": "application", "name": "Application helper", "model": "Sonnet", "needs": "posting",
      "what": "Paste a job posting, a link or a screenshot: résumé bullets, a cover letter and interview prep from your real projects."},
     {"id": "house_hunter", "name": "House hunter", "model": "Sonnet", "needs": "wishlist",
-     "what": "Searches San Luis Obispo rentals that match your wishlist, ranks them by fit and distance to Cal Poly, and marks what's new since last time."},
+     "what": "Every Saturday: checks Cal West (listings + this week's showings), Craigslist, Zillow and other SLO managers for houses that match your wishlist. Gives you a phone number for each, since calling beats messaging."},
     {"id": "showcase", "name": "Showcase", "model": "Sonnet", "needs": None,
      "what": "Drafts LinkedIn posts, LinkedIn entries, résumé bullets and website text about what you've built. Never posts for you."},
     {"id": "code_change", "name": "Code changer", "model": "Sonnet", "needs": "project+task",
@@ -289,7 +336,11 @@ def cards(manager) -> list[dict]:
             c["reports"] = _reports("applications")
         elif i == "house_hunter":
             c["last"] = _last_run(lambda m: str(m.get("prompt", "")).startswith(HOUSE_MARK))
-            c["reports"] = _reports("housing", "-search")
+            c["reports"] = ([{"path": str(CALL_LIST.relative_to(BRAIN_DIR)), "title": "Call list (every house so far)",
+                              "at": date.fromtimestamp(CALL_LIST.stat().st_mtime).isoformat()}] if CALL_LIST.exists() else []) \
+                + _reports("housing", "-search")
+            h = sched["house_hunter"]
+            c["schedule"] = f"Every {h['day'].capitalize()} at {h['time']}" if h["on"] else "Off"
             c["wishlist"] = wishlist()
         elif i == "later":
             c["waiting"] = len([x for x in endweek.items() if x.get("status") == "queued"])

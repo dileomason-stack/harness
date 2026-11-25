@@ -4,7 +4,8 @@
     as the Mac wakes up that day. It won't run twice in one day (a review you started by hand counts).
   - Brain gardener: once a week (default Sunday 9:00 AM). If that time was missed, it runs at the next
     chance, as long as it hasn't run since.
-Both are skipped while your 5-hour plan window is nearly used up (they try again later).
+  - House hunter: once a week (default Saturday 10:00 AM, after Cal West posts the week's showings on Friday).
+All of them are skipped while your 5-hour plan window is nearly used up (they try again later).
 Also once a day: a backup of the brain, chats and drafts to iCloud Drive (harness/backup.py, no AI).
 Settings live in workspace/settings.json under "schedule"; change them from the dashboard or the API.
 """
@@ -22,7 +23,18 @@ from .runner import list_runs
 SETTINGS = HARNESS_ROOT / "workspace" / "settings.json"
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 DEFAULTS = {"daily_review": {"on": True, "time": "08:00"},
-            "gardener": {"on": True, "day": "sun", "time": "09:00"}}
+            "gardener": {"on": True, "day": "sun", "time": "09:00"},
+            # Cal West posts the coming week's showings on Fridays: check Saturday morning.
+            "house_hunter": {"on": True, "day": "sat", "time": "10:00"}}
+
+
+def _weekly_jobs() -> dict:
+    """Weekly agents: how to tell one of its runs apart, and how to start one."""
+    from . import agents  # (agents imports this module)
+    return {
+        "gardener": (lambda m: m.get("project") == gardener.GARDENER.name, gardener.config),
+        "house_hunter": (lambda m: str(m.get("prompt", "")).startswith(agents.HOUSE_MARK), agents.house_config),
+    }
 SKIP_IF_5H_USED = 0.9
 
 
@@ -57,10 +69,10 @@ def _at(day: datetime, hhmm: str) -> datetime:
     return day.replace(hour=h, minute=m, second=0, microsecond=0)
 
 
-def _last_started(project: str) -> datetime | None:
+def _last_started(project: str | None = None, match=None) -> datetime | None:
     """When this agent last started (local time), whether by schedule or by hand."""
     for meta in list_runs(500):  # newest first
-        if meta.get("project") == project:
+        if (match(meta) if match else meta.get("project") == project):
             return datetime.fromisoformat(meta["started_at"]).astimezone().replace(tzinfo=None)
     return None
 
@@ -73,10 +85,11 @@ def next_runs(now: datetime | None = None) -> dict:
     if d["on"]:
         t = _at(now, d["time"])
         out["daily_review"] = (t if t > now else t + timedelta(days=1)).isoformat(timespec="minutes")
-    g = s["gardener"]
-    if g["on"]:
-        t = _at(now, g["time"]) + timedelta(days=(DAYS.index(g["day"]) - now.weekday()) % 7)
-        out["gardener"] = (t if t > now else t + timedelta(days=7)).isoformat(timespec="minutes")
+    for job in _weekly_jobs():
+        g = s[job]
+        if g["on"]:
+            t = _at(now, g["time"]) + timedelta(days=(DAYS.index(g["day"]) - now.weekday()) % 7)
+            out[job] = (t if t > now else t + timedelta(days=7)).isoformat(timespec="minutes")
     return out
 
 
@@ -91,15 +104,17 @@ def due(now: datetime | None = None) -> list[str]:
         if not last or last.date() < now.date():
             jobs.append("daily_review")
 
-    g = s["gardener"]
-    if g["on"]:
+    for job, (match, _) in _weekly_jobs().items():
+        g = s[job]
+        if not g["on"]:
+            continue
         # the most recent scheduled moment that has already passed
         moment = _at(now, g["time"]) - timedelta(days=(now.weekday() - DAYS.index(g["day"])) % 7)
         if moment > now:
             moment -= timedelta(days=7)
-        last = _last_started(gardener.GARDENER.name)
+        last = _last_started(match=match)
         if not last or last < moment:
-            jobs.append("gardener")
+            jobs.append(job)
     return jobs
 
 
@@ -111,7 +126,7 @@ def _plan_nearly_used() -> bool:
 def keep_running(manager, every: float = 60) -> None:
     """Background: check once a minute and start whatever is due."""
     from .manager import TooManyRuns
-    configs = {"daily_review": review.config, "gardener": gardener.config}
+    configs = {"daily_review": review.config, **{j: start for j, (_, start) in _weekly_jobs().items()}}
 
     def loop():
         time.sleep(20)  # let the server finish starting

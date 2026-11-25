@@ -2,7 +2,7 @@
 import { AlarmClock } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-type Job = 'daily_review' | 'gardener'
+type Job = 'daily_review' | 'gardener' | 'house_hunter'
 interface Setting { on: boolean; time: string; day?: string }
 interface ScheduleState { settings: Record<Job, Setting>; next: Partial<Record<Job, string>> }
 

@@ -244,6 +244,7 @@ function Detail({ card, refresh, onNavigate }: { card: Card; refresh: () => void
         <p className="mt-1 max-w-[720px] text-[13.5px] text-dim">{card.what}</p>
         {card.id === 'daily_review' && <div className="mt-1"><ScheduleLine job="daily_review" /></div>}
         {card.id === 'gardener' && <div className="mt-1"><ScheduleLine job="gardener" /></div>}
+        {card.id === 'house_hunter' && <div className="mt-1"><ScheduleLine job="house_hunter" /></div>}
       </header>
       <div className="mb-4 shrink-0"><RunForm key={card.id} card={card} onStarted={refresh} /></div>
       {card.running && (
