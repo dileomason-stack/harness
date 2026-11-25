@@ -134,6 +134,13 @@ CALWEST_SHOWTIMES = "https://www.california-west.com/rentals_slo_showtimes.php"
 CRAIGSLIST = "https://slo.craigslist.org/search/apa?min_bedrooms=3&postal=93407&search_distance=4"
 
 
+EXTRA_SOURCES = [  # (name, url, how much text to hand the agent): pages that open without a login
+    ("Zumper, 3-bed houses", "https://www.zumper.com/houses-for-rent/san-luis-obispo-ca/3-beds", 9_000),
+    ("Cal Poly off-campus housing board", "https://findoffcampushousing.calpoly.edu/listing", 14_000),
+    ("Uloop (Cal Poly), 3-bedroom", "https://calpoly.uloop.com/housing/index.php/3-bedroom-apartments", 9_000),
+]
+
+
 def _get(url: str) -> str:
     import ssl
     import urllib.request
@@ -177,6 +184,11 @@ def _prefetch() -> str:
                    + "\n".join(f"{t} | {pr} | {loc} | {u}" for u, t, pr, loc in items[:60]))
     except Exception as e:
         out.append(f"--- Craigslist: couldn't load ({e}); try {CRAIGSLIST} yourself ---")
+    for name, url, cap in EXTRA_SOURCES:  # other sites: a page that fails is skipped, never fatal
+        try:
+            out.append(f"--- {name} ({url}) ---\n" + _text(_get(url))[:cap])
+        except Exception as e:
+            out.append(f"--- {name}: couldn't load ({e}); try {url} yourself ---")
     return "\n\n".join(out)
 
 
@@ -219,8 +231,13 @@ a good report covers several sources, not just Cal West.
    for a phone number or email; Craigslist hides some behind a button, so say "reply through Craigslist" if none.
 4. Zillow blocks direct reading: use WebSearch (e.g. site:zillow.com San Luis Obispo 3 bedroom house rent 2027) and
    use what the results show. Same for Apartments.com / Redfin if they refuse.
-5. Zumper, HotPads, the Cal Poly off-campus board (https://findoffcampushousing.calpoly.edu/listing), and managers
-   like Mid-State, SLORIGHT, Haven Properties, Farrell Smyth, Patrick Smith, Rental Solutions.
+5. Zumper, the Cal Poly off-campus board and Uloop are already loaded above (some entries are apartments or have
+   dates that are too early; filter them against the wishlist). Check the rest through WebSearch: HotPads, Homes.com,
+   Compass, RentCafe, ApartmentFinder and Apartments.com (all refuse direct reading), and the SLO managers (Farrell
+   Smyth https://www.farrellsmyth.com, Haven Properties, Mid-State, SLORIGHT, Patrick Smith, Rental Solutions).
+6. Discover more: search for SLO property managers and rental sites not named here ("San Luis Obispo property
+   management student rentals", "SLO houses for rent summer 2027"). Open any real manager's listings page. At the
+   end of your report add a line "New sources to add:" naming any good site or manager you found that isn't above.
 Facebook (Marketplace and the SLO / Cal Poly housing groups) needs a login, so you can't see it; skip it.
 If a page won't load, move on; don't burn turns retrying.
 
