@@ -23,8 +23,8 @@ WORKING_SECONDS = 90  # log written this recently = Claude is mid-reply
 
 # How big a conversation is = how much Claude re-reads on EVERY message you send.
 # Past these, a fresh chat (with a short summary carried over) is much cheaper.
-CONTEXT_LONG = 80_000
-CONTEXT_FRESH = 150_000
+CONTEXT_LONG = 150_000
+CONTEXT_FRESH = 200_000
 
 
 def context_level(tokens: int) -> str:
