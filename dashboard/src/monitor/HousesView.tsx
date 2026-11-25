@@ -90,6 +90,21 @@ function Card({ h, onChange, people }: { h: House; onChange: () => void; people:
   )
 }
 
+// One line under the title: how many places, and the next showing.
+export function HouseSummary() {
+  const [data] = usePolling(() => fetch('/api/houses').then((r) => r.json() as Promise<{ houses: House[] }>), 30000)
+  const all = (data?.houses ?? []).filter((h) => h.status !== 'passed')
+  const next = all.filter((h) => h.showing && !h.showing_passed).sort((a, b) => a.showing!.localeCompare(b.showing!))[0]
+  if (!data) return null
+  return (
+    <p className="mt-1 text-[13.5px] text-dim">
+      {all.length} place{all.length === 1 ? '' : 's'} · {all.filter((h) => h.status === 'new').length} new
+      {next && <> · next showing <span className="text-[#ffb020]">{when(next.showing!)}</span>, {next.address}</>}
+      {' '}· searches again every Saturday
+    </p>
+  )
+}
+
 export function HousesView({ compact = false }: { compact?: boolean }) {
   const [data, refresh] = usePolling(() => fetch('/api/houses').then((r) => r.json() as Promise<{ houses: House[] }>), 15000)
   const [filter, setFilter] = useState<Filter>('todo')

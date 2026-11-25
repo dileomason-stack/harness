@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { usePolling } from '../api'
 import { Markdown } from '../components/bits'
 import { timeAgo } from '../format'
-import { HousesView } from './HousesView'
+import { HouseSummary, HousesView } from './HousesView'
 import { PhonePings } from './PhonePings'
 import type { Overview } from './types'
 
@@ -56,12 +56,8 @@ function Reply({ threadId }: { threadId: string }) {
 }
 
 export function PhonePage({ onDesktop }: { onDesktop: () => void }) {
-  // A ping about houses opens /#houses: jump to that section once it has loaded.
-  useEffect(() => {
-    if (location.hash !== '#houses') return
-    const t = setTimeout(() => document.getElementById('houses')?.scrollIntoView({ behavior: 'smooth' }), 800)
-    return () => clearTimeout(t)
-  }, [])
+  // Two tabs: Home and Houses. A ping about houses opens /#houses, straight to Houses.
+  const [tab, setTab] = useState<'home' | 'houses'>(() => (location.hash === '#houses' ? 'houses' : 'home'))
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [shown, setShown] = useState<Shown>(null)
@@ -125,6 +121,21 @@ export function PhonePage({ onDesktop }: { onDesktop: () => void }) {
         <span className="font-mono text-[13px] font-semibold tracking-[0.3em] text-cyan">HARNESS</span>
         <button onClick={onDesktop} className="ml-auto flex items-center gap-1 font-mono text-[10px] text-dim"><Monitor className="size-3" />full dashboard</button>
       </header>
+      <div className="mb-4 grid grid-cols-2 rounded-xl bg-white/[0.04] p-1">
+        {(['home', 'houses'] as const).map((t) => (
+          <button key={t} onClick={() => { setTab(t); window.scrollTo(0, 0) }}
+            className={`rounded-lg py-2 text-[14px] font-medium ${tab === t ? 'bg-cyan/15 text-cyan' : 'text-dim'}`}>
+            {t === 'home' ? 'Home' : 'Houses'}
+          </button>
+        ))}
+      </div>
+      {tab === 'houses' ? (
+        <>
+          <h1 className="text-[20px] font-semibold text-bright">Houses for next year</h1>
+          <div className="mb-4"><HouseSummary /></div>
+          <HousesView compact />
+        </>
+      ) : (<>
 
       {/* Say or type anything. The keyboard's mic button does dictation. */}
       <div className="rounded-2xl border border-cyan/30 bg-panel/80 p-3">
@@ -218,10 +229,6 @@ export function PhonePage({ onDesktop }: { onDesktop: () => void }) {
         </ul>
       </section>
 
-      <section className="mt-5">
-        <h2 className="mb-2 font-mono text-[11px] uppercase tracking-[0.2em] text-cyan">Houses</h2>
-        <HousesView compact />
-      </section>
 
       {plan && (
         <section className="mt-5 space-y-2">
@@ -235,6 +242,7 @@ export function PhonePage({ onDesktop }: { onDesktop: () => void }) {
         </section>
       )}
       <PhonePings />
+      </>)}
     </div>
   )
 }

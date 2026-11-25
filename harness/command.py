@@ -36,7 +36,7 @@ ACTIONS = ["chat", "claude_code", "resume", "edit", "release_check", "bug_hunt",
            "note", "todo", "queue", "showcase", "status", "open"]
 NEEDS_OK = {"edit", "release_check", "learn", "showcase", "bug_hunt", "apply", "house_hunt"}
 NEEDS_PROJECT = {"claude_code", "resume", "edit", "release_check", "bug_hunt", "queue"}
-PAGES = ["home", "code", "ask", "agents", "brain"]
+PAGES = ["home", "houses", "code", "ask", "agents", "brain"]
 
 
 @dataclass

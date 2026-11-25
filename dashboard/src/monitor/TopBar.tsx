@@ -1,15 +1,16 @@
-// The top bar on every page: 5 tabs, the command bar, notifications.
-import { Bell, BellOff, Bot, Brain, Home, MessageSquare, SquareTerminal } from 'lucide-react'
+// The top bar on every page: 6 tabs, the command bar, notifications.
+import { Bell, BellOff, Bot, Brain, Home, House, MessageSquare, SquareTerminal } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { CommandBar } from './CommandBar'
 
 // The 4 tabs, plus 'map' (the 3D view, opened from Home). The old page names still work as links:
 // they open the matching agent on the Agents tab (see App.tsx).
-export type Tab = 'home' | 'code' | 'ask' | 'agents' | 'brain'
+export type Tab = 'home' | 'houses' | 'code' | 'ask' | 'agents' | 'brain'
 export type Page = Tab | 'map' | 'monitor' | 'changes' | 'queue' | 'showcase' | 'history'
 
 const TABS: { id: Tab; label: string; icon: typeof Brain }[] = [
   { id: 'home', label: 'Home', icon: Home },
+  { id: 'houses', label: 'Houses', icon: House },
   { id: 'code', label: 'Code', icon: SquareTerminal },
   { id: 'ask', label: 'Ask', icon: MessageSquare },
   { id: 'agents', label: 'Agents', icon: Bot },

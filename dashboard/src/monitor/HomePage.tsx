@@ -64,7 +64,7 @@ function NeedsYou({ items, onNavigate, toast }: { items: Alert[]; onNavigate: (p
             {a.queue && <Button onClick={() => openAgent('later', onNavigate)}>See queue</Button>}
             {a.showcase && <Button onClick={() => openAgent('showcase', onNavigate)}>Draft a post</Button>}
             {a.phone && <a href={'tel:' + a.phone.replace(/[^\d+]/g, '')} className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[#4ade80]/50 px-3 py-1.5 text-[12px] font-medium text-[#4ade80]">Call {a.phone}</a>}
-            {a.house && <Button onClick={() => openAgent('house_hunter', onNavigate)}>See houses</Button>}
+            {a.house && <Button onClick={() => onNavigate('houses')}>See houses</Button>}
             {a.title === 'CHAT REPLIED' && <Button onClick={() => onNavigate('ask')}>Read it</Button>}
           </div>
         )
