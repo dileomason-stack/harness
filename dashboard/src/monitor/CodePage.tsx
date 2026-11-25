@@ -9,7 +9,7 @@ import { usePolling } from '../api'
 import { timeAgo } from '../format'
 import type { Project } from '../types'
 import type { Page } from './TopBar'
-import { liveTabs, LOCAL, selectTab, state, useSelectedTab, type Tab } from './codeTabs'
+import { liveTabs, LONG, LOCAL, selectTab, state, useSelectedTab, type Tab } from './codeTabs'
 
 interface Recent { session_id: string; label: string; project: string; last: string; in_terminal: boolean }
 
@@ -121,6 +121,7 @@ export function CodePage(_: { onNavigate: (p: Page) => void }) {
   const active = useSelectedTab()
   const [adding, setAdding] = useState(false)
   const [handing, setHanding] = useState(false)
+  const [dismissed, setDismissed] = useState<string[]>([])
   const { list, names } = liveTabs(tabs)
   const current = list.find((t) => t.id === active) ?? list[list.length - 1] ?? null
 
@@ -137,6 +138,7 @@ export function CodePage(_: { onNavigate: (p: Page) => void }) {
   }
 
   const cur = current ? state(current) : null
+  const nudge = !!current && current.status !== 'working' && current.context >= LONG && !dismissed.includes(current.id)
   return (
     <div className="monitor flex h-full flex-col font-sans">
       <div className="relative flex h-10 shrink-0 items-center gap-2 border-b border-line px-4 text-[12px] text-dim">
@@ -157,6 +159,17 @@ export function CodePage(_: { onNavigate: (p: Page) => void }) {
       </div>
       <div className="relative min-h-0 flex-1 bg-[#05080f]">
         {list.map((t) => <TermView key={t.id} id={t.id} active={current?.id === t.id} />)}
+        {nudge && current && (
+          <div className="absolute inset-x-0 bottom-0 z-10 flex items-center gap-3 border-t border-[#ff5d5d]/40 bg-[#1a0d10] px-4 py-2.5 text-[13px] text-bright">
+            <span className="size-2 shrink-0 rounded-full bg-[#ff5d5d]" />
+            <span className="flex-1">This chat is getting long. A fresh one is cheaper and sharper: Claude saves a note and picks up where you left off.</span>
+            <button onClick={() => handOff(current)} disabled={handing}
+              className="flex items-center gap-1 rounded-md bg-[#ff5d5d] px-3 py-1 font-semibold text-black disabled:opacity-50">
+              {handing ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}Hand off
+            </button>
+            <button onClick={() => setDismissed((d) => [...d, current.id])} aria-label="Not now" className="text-dim hover:text-bright"><X className="size-4" /></button>
+          </div>
+        )}
         {list.length === 0 && (
           <div className="grid h-full place-items-center text-center text-dim">
             <div><SquareTerminal className="mx-auto size-8 text-cyan" /><p className="mt-2 text-[13px]">Start a Claude Code chat in one of your projects.</p></div>
