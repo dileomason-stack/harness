@@ -1,6 +1,6 @@
 // Ask: everyday chats (school, writing, research) that remember. Every chat is saved to the brain,
 // and Claude searches past chats and notes when you refer to something from before.
-import { Brain, CornerDownRight, Cpu, FileText, Globe, Loader2, Lock, MessageSquarePlus, Paperclip, Send, Sparkles, Square, Wrench, X } from 'lucide-react'
+import { Brain, CornerDownRight, Cpu, FileText, Globe, Loader2, Lock, MessageSquarePlus, Paperclip, Send, Square, Wrench, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useRunStream, usePolling } from '../api'
 import { fmtTokens, timeAgo } from '../format'
@@ -27,7 +27,6 @@ interface ThreadDetail extends ThreadSummary {
 const MODELS = [
   { id: 'auto', hint: 'picks the model for each message and says why' },
   { id: 'local', hint: 'on your Mac: free, private, offline' },
-  { id: 'gemini', hint: 'free; long documents; never gets private messages' },
   { id: 'haiku', hint: 'Claude: fast + light on usage' },
   { id: 'sonnet', hint: 'Claude: better answers' },
   { id: 'opus', hint: 'Claude: hardest questions' },
@@ -54,7 +53,7 @@ function Reply({ runId }: { runId: string }) {
   const answer = view.result?.text ?? (texts.length ? (texts[texts.length - 1] as { text: string }).text : '')
   const tools = items.filter((i) => i.kind === 'tool') as { kind: 'tool'; name: string; detail: string; id: string }[]
   const route = view.meta?.route as { label: string; reason: string; choice: string } | undefined
-  const RouteIcon = route?.label === 'Local' ? Cpu : route?.label === 'Gemini' ? Sparkles : Brain
+  const RouteIcon = route?.label === 'Local' ? Cpu : Brain
   return (
     <div className="space-y-2">
       {route && (
@@ -93,7 +92,7 @@ export function AskPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
   const [text, setText] = useState('')
   const [model, setModel] = useState<string>('auto')
   const [privateMode, setPrivateMode] = useState(false)
-  const [available, setAvailable] = useState<{ ollama: { available: boolean }; gemini: { available: boolean } } | null>(null)
+  const [available, setAvailable] = useState<{ ollama: { available: boolean }} | null>(null)
   useEffect(() => { fetch('/api/models').then((r) => r.json()).then(setAvailable).catch(() => {}) }, [])
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
@@ -139,7 +138,7 @@ export function AskPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
       if (!alive) return
       if (!d) { setSelected(null); return }
       setDetail(d)
-      if (['auto', 'local', 'gemini', 'haiku', 'sonnet', 'opus'].includes(d.model)) setModel(d.model)
+      if (['auto', 'local', 'haiku', 'sonnet', 'opus'].includes(d.model)) setModel(d.model)
     })
     load()
     const id = setInterval(load, 2000)
@@ -294,17 +293,17 @@ export function AskPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
                     className="rounded-md p-1 text-dim hover:bg-white/5 hover:text-cyan"><Paperclip className="size-4" /></button>
                   <div className="flex rounded-md bg-white/5 p-0.5">
                     {MODELS.map((m) => {
-                      const off = (m.id === 'local' && available && !available.ollama.available) || (m.id === 'gemini' && available && !available.gemini.available)
+                      const off = (m.id === 'local' && available && !available.ollama.available)
                       return (
                         <button key={m.id} onClick={() => setModel(m.id)} disabled={!!off}
-                          title={off ? (m.id === 'gemini' ? 'Add your Gemini API key to ~/Developer/harness/.env' : 'Open the Ollama app') : m.hint}
+                          title={off ? 'Open the Ollama app' : m.hint}
                           className={`rounded px-2 py-0.5 font-mono text-[10px] capitalize disabled:opacity-30 ${model === m.id ? 'bg-white/10 text-cyan' : 'text-dim hover:text-bright'}`}>
                           {m.id}
                         </button>
                       )
                     })}
                   </div>
-                  <button onClick={() => setPrivateMode(!privateMode)} title="Private: only Local or Claude answer; never sent to Gemini"
+                  <button onClick={() => setPrivateMode(!privateMode)} title="Private: only Local or Claude answer"
                     className={`flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px] ${privateMode ? 'border-[#4ade80]/50 text-[#4ade80]' : 'border-line text-dim hover:text-bright'}`}>
                     <Lock className="size-3" />{privateMode ? 'private' : 'private off'}
                   </button>

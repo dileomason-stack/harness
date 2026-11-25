@@ -2,7 +2,7 @@
 
 The local model (free, private: nothing leaves the Mac just to decide) turns your words into one action:
 
-  chat           start a new Ask chat (the router then picks Local, Gemini or Claude for the answer)
+  chat           start a new Ask chat (the router then picks Local or Claude for the answer)
   claude_code    open Claude Code in Terminal on a project, optionally with a first message
   resume         reopen your latest Claude Code session on a project
   edit           a safe edit: an agent changes a project on its own branch, you review before merging

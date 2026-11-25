@@ -78,7 +78,7 @@ class RunConfig:
     change_id: str | None = None          # safe editing: the change (branch + copy) this run works in
     review_of: str | None = None          # the change this run is reviewing
     # Other models (see providers.py / router.py): who answers, and what they need to know.
-    provider: str = "claude"              # claude | ollama | gemini
+    provider: str = "claude"              # claude | ollama
     history: list = field(default_factory=list)  # earlier (question, answer) pairs, for non-Claude models
     private: bool = False
     route: dict | None = None             # the router's choice + reason, shown in the dashboard
@@ -161,7 +161,7 @@ def _write_meta(run_dir, meta: dict) -> None:
 
 
 def run_text_model(cfg: RunConfig) -> Iterator[dict]:
-    """A run answered by Ollama or Gemini: same files and events as a Claude run."""
+    """A run answered by Ollama: same files and events as a Claude run."""
     from . import providers
 
     run_id = _new_run_id(cfg.project)

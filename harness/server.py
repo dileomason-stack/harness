@@ -94,7 +94,7 @@ def run_detail(run_id: str):
 
 @app.get("/api/models")
 def models_status():
-    """Which models are set up: Claude always; Local (Ollama) and Gemini when installed / keyed."""
+    """Which models are set up: Claude always; Local (Ollama) when installed."""
     return providers.status()
 
 
@@ -1315,6 +1315,58 @@ def tabs_recent(request: Request):
         out.append({"session_id": s.session_id, "label": s.label, "project": sessions.main_project(s) or Path(s.cwd or "~").name,
                     "last": s.last_ts, "in_terminal": bool(sessions.terminal_process_for(s))})
     return out
+
+
+@app.post("/api/tabs/upload")
+async def tabs_upload(request: Request, name: str = "file"):
+    """A file or screenshot dropped/pasted into a terminal: save it on the Mac and hand back the path."""
+    _local_only(request.headers.get("host"))
+    import re
+    import time
+    data = await request.body()
+    if not data or len(data) > 50_000_000:
+        raise HTTPException(400, "Empty or too large (50 MB max).")
+    folder = Path.home() / ".harness-uploads"
+    folder.mkdir(exist_ok=True)
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", Path(name).name)[:80] or "file"
+    path = folder / f"{int(time.time())}-{safe}"
+    path.write_bytes(data)
+    return {"path": str(path)}
+
+
+@app.get("/api/tabs/{tid}/diff")
+def tabs_diff(tid: str, request: Request):
+    """What this chat's project has changed since the last commit (for the Changes panel)."""
+    _local_only(request.headers.get("host"))
+    t = terminals.tabs.get(tid)
+    if t is None:
+        raise HTTPException(404, "No such tab.")
+    import subprocess
+
+    def git(*args: str, cwd: str | None = None) -> str:
+        r = subprocess.run(["git", *args], cwd=cwd or t.cwd, capture_output=True, text=True, timeout=15)
+        return r.stdout if r.returncode == 0 else ""
+
+    root = git("rev-parse", "--show-toplevel").strip()  # paths from `git status` are relative to this
+    if not root:
+        return {"repo": False, "branch": "", "files": []}
+    branch = git("rev-parse", "--abbrev-ref", "HEAD").strip()
+    files = []
+    status = git("status", "--porcelain", "-uall", cwd=root).splitlines()
+    for line in status[:60]:
+        code, path = line[:2], line[3:].strip().strip('"')
+        if " -> " in path:
+            path = path.split(" -> ")[1]
+        if code == "??":
+            r = subprocess.run(["git", "diff", "--no-index", "--", "/dev/null", path], cwd=root,
+                               capture_output=True, text=True, timeout=15)  # exits 1 when files differ
+            patch = r.stdout
+            label = "new"
+        else:
+            patch = git("diff", "HEAD", "--", path, cwd=root)
+            label = "deleted" if "D" in code else "changed"
+        files.append({"path": path, "status": label, "patch": patch[:60_000]})
+    return {"repo": True, "branch": branch, "files": files}
 
 
 @app.post("/api/tabs/{tid}/reopen")
