@@ -126,6 +126,59 @@ def wishlist() -> str:
     return WISHLIST.read_text().strip() if WISHLIST.exists() else DEFAULT_WISHLIST
 
 
+UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+CALWEST_LIST = ("https://californiawestinc.appfolio.com/listings/listings"
+                "?filters%5Bbedrooms%5D=3&filters%5Bcities%5D%5B%5D=San+Luis+Obispo")
+CALWEST_SHOWTIMES = "https://www.california-west.com/rentals_slo_showtimes.php"
+CRAIGSLIST = "https://slo.craigslist.org/search/apa?min_bedrooms=3&postal=93407&search_distance=4"
+
+
+def _get(url: str) -> str:
+    import ssl
+    import urllib.request
+
+    import certifi
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=20, context=ssl.create_default_context(cafile=certifi.where())) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def _text(page: str) -> str:
+    import html
+    page = re.sub(r"(?s)<(script|style).*?</\1>", "", page)
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", page))).strip()
+
+
+def _prefetch() -> str:
+    """Read the pages that always matter here ourselves, so the agent's turns go to everything else."""
+    out = []
+    try:  # Cal West: every 3+ bedroom SLO listing, with lease dates; and the links to each
+        page = _get(CALWEST_LIST)
+        links = list(dict.fromkeys(re.findall(r'href="(/listings/detail/[0-9a-f-]+)"', page)))
+        text = _text(page)
+        text = text[text.find("RENT"):] if "RENT" in text else text
+        out.append("--- Cal West listings (3+ bd, SLO) ---\n" + text[:30_000]
+                   + "\nDetail links, in the same order: " + " ".join("https://californiawestinc.appfolio.com" + l for l in links))
+    except Exception as e:
+        out.append(f"--- Cal West listings: couldn't load ({e}); try {CALWEST_LIST} yourself ---")
+    try:  # Cal West: the full list of upcoming SLO showings (they post the coming week on Fridays)
+        t = _text(_get(CALWEST_SHOWTIMES))
+        i = t.find("Showing:")
+        j = t.find("SLO Office Showings", i)
+        out.append("--- Cal West SLO showings (next week or so) ---\n" + (t[max(0, i - 40):j if j > 0 else i + 4000]))
+    except Exception as e:
+        out.append(f"--- Cal West showings: couldn't load ({e}) ---")
+    try:  # Craigslist: 3+ bd within 4 miles of Cal Poly
+        page = _get(CRAIGSLIST)
+        items = re.findall(r'(?s)<li class="cl-static-search-result".*?href="([^"]+)".*?class="title">(.*?)</div>'
+                           r'.*?class="price">(.*?)</div>(?:.*?class="location">\s*(.*?)\s*</div>)?.*?</li>', page)
+        out.append("--- Craigslist, 3+ bd within 4 mi of Cal Poly (title | price | area | link) ---\n"
+                   + "\n".join(f"{t} | {pr} | {loc} | {u}" for u, t, pr, loc in items[:60]))
+    except Exception as e:
+        out.append(f"--- Craigslist: couldn't load ({e}); try {CRAIGSLIST} yourself ---")
+    return "\n\n".join(out)
+
+
 def _seen_listings() -> list[str]:
     """Listing links from earlier searches, so the new report can mark what's new."""
     folder = WISHLIST.parent
@@ -145,7 +198,14 @@ def house_config(wish: str = "") -> RunConfig:
 === WHAT HE WANTS ===
 {wish}
 
+=== ALREADY LOADED FOR YOU (today's copies; don't fetch these list pages again) ===
+{_prefetch()}
+
 === WHERE TO LOOK (in this order; these pages open fine with WebFetch) ===
+Turn budget: the Cal West list above already has the dates and prices, so only open a Cal West detail page for
+your top 3 or so (parking/laundry). Save most of your turns for Craigslist posts, Zillow and the other managers:
+a good report covers several sources, not just Cal West.
+
 1. California West (Cal West), the big SLO student-rental manager. Office (805) 543-9119, slo@california-west.com.
    - Listings, already filtered to 3+ bedrooms in SLO (shows the lease start date, e.g. "Available 8/6/27"):
      https://californiawestinc.appfolio.com/listings/listings?filters%5Bbedrooms%5D=3&filters%5Bcities%5D%5B%5D=San+Luis+Obispo
@@ -153,7 +213,8 @@ def house_config(wish: str = "") -> RunConfig:
      "SLO Office Showings") and https://www.california-west.com/rentals_slo_showtimes.php
 2. Other SLO managers that use AppFolio have the same kind of page at https://<name>.appfolio.com/listings/listings.
    Find them with WebSearch (e.g. "appfolio.com/listings San Luis Obispo") and check any that turn up.
-3. Craigslist: https://slo.craigslist.org/search/apa?min_bedrooms=3 then open promising posts. Look in the post text
+3. Craigslist (list above): skip anything that's available now or not 3+ bedrooms in SLO. Open the promising posts
+   (especially ones mentioning 2027 or summer dates) for the lease date and contact. Look in the post text
    for a phone number or email; Craigslist hides some behind a button, so say "reply through Craigslist" if none.
 4. Zillow blocks direct reading: use WebSearch (e.g. site:zillow.com San Luis Obispo 3 bedroom house rent 2027) and
    use what the results show. Same for Apartments.com / Redfin if they refuse.
@@ -188,7 +249,7 @@ Write markdown:
 (Cal West's posted showings, plus any others you found, ONLY for places on your list below: day, time, address.
 Showings are short and they don't wait for latecomers. "None posted for these yet" if so)
 ## Best matches
-(up to 8, best first. Each: **address or cross streets**, beds/baths, price per month (and per person for 3-4 people),
+(up to 10, best first, from all sources. Each: **address or cross streets**, beds/baths, price per month (and per person for 3-4 people),
 about how far from Cal Poly and by bike in minutes, lease start date (must be summer), one line on why it's good or
 the catch, NEW if new, **Call: company, phone, email**, and the link)
 ## Close, but
@@ -200,12 +261,21 @@ the catch, NEW if new, **Call: company, phone, email**, and the link)
 ## Call list
 (a markdown table of every place above, with these exact columns:
 | Address | Rent | Lease starts | Who | Phone | Email | Link |)"""
-    return RunConfig(project=ASK, prompt=prompt, model="sonnet", max_turns=30, profile="ask",
-                     token_budget=400_000, use_brain=False)
+    return RunConfig(project=ASK, prompt=prompt, model="sonnet", max_turns=40, profile="ask",
+                     token_budget=600_000, use_brain=False)
 
 
 CALL_LIST = BRAIN_DIR / "housing" / "call-list.md"
 CALL_HEADER = "| Address | Rent | Lease starts | Who | Phone | Email | Link | First seen |\n|---|---|---|---|---|---|---|---|"
+
+
+def _address_key(address: str) -> str:
+    """'678 E. Foothill Blvd' and '678 E Foothill Boulevard' are the same house."""
+    a = re.sub(r"[^a-z0-9# ]", " ", address.lower())
+    for long, short in (("street", "st"), ("boulevard", "blvd"), ("drive", "dr"), ("avenue", "ave"), ("lane", "ln"),
+                        ("road", "rd"), ("east", "e"), ("west", "w"), ("north", "n"), ("south", "s")):
+        a = re.sub(rf"\b{long}\b", short, a)
+    return " ".join(a.split())
 
 
 def _update_call_list(report: str) -> int:
@@ -218,11 +288,11 @@ def _update_call_list(report: str) -> int:
     if CALL_LIST.exists():
         for line in CALL_LIST.read_text().splitlines():
             if line.startswith("|") and not re.match(r"^\|\s*(-|Address)", line):
-                known[line.split("|")[1].strip().lower()] = line
+                known[_address_key(line.split("|")[1])] = line
     for r in rows:
         cells = [c.strip() for c in r.strip().strip("|").split("|")][:7]
         cells += [""] * (7 - len(cells))
-        key = cells[0].lower()
+        key = _address_key(cells[0])
         first = known[key].rstrip(" |").rsplit("|", 1)[-1].strip() if key in known else f"{date.today():%b %d}"
         known[key] = "| " + " | ".join(cells + [first]) + " |"
     CALL_LIST.parent.mkdir(parents=True, exist_ok=True)
