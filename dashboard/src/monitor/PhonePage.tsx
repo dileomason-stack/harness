@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { usePolling } from '../api'
 import { Markdown } from '../components/bits'
 import { timeAgo } from '../format'
+import { PhonePings } from './PhonePings'
 import type { Overview } from './types'
 
 interface Plan { action: string; summary: string; decided_by: string; needs_ok: boolean }
@@ -220,6 +221,7 @@ export function PhonePage({ onDesktop }: { onDesktop: () => void }) {
           ))}
         </section>
       )}
+      <PhonePings />
     </div>
   )
 }

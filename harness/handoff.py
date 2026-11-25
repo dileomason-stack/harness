@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import brain, sessions
+from . import brain, sessions, terminals
 
 PROMPT = """Stop what you were doing. This chat is getting long, so Mason is moving to a fresh one.
 Write the handoff note the fresh chat will start from. Don't use any tools; just reply with the note,
@@ -54,7 +54,7 @@ def _write_note(s: sessions.Session) -> str:
 
 def _fresh_chat_command(s: sessions.Session, note: str) -> str:
     folder = s.cwd if s.cwd and os.path.isdir(s.cwd) else str(Path.home())
-    first = f"Continue from my handoff ({note}, loaded above; if not, brain_read it) and pick up at its Next step."
+    first = _first_message(note)
     return f"cd {shlex.quote(folder)} && claude {shlex.quote(first)}"
 
 
@@ -91,13 +91,22 @@ end tell'''
     return "new tab"
 
 
+def _first_message(note: str) -> str:
+    return f"Continue from my handoff ({note}, loaded above; if not, brain_read it) and pick up at its Next step."
+
+
 def _work(s: sessions.Session) -> None:
     job = jobs[s.session_id]
     try:
         text = _write_note(s)
         project = sessions.main_project(s) or (Path(s.cwd).name if s.cwd else "general")
         job["note"] = brain.save_session(project, f"Handoff: {s.label}", text, source="harness hand-off")
-        job["where"] = _restart_in_tab(s, _fresh_chat_command(s, job["note"]))
+        tab = terminals.by_session(s.session_id)
+        if tab:  # a Code tab in the dashboard: the fresh chat starts in that same tab
+            terminals.restart_fresh(tab.id, _first_message(job["note"]))
+            job["where"] = "same dashboard tab"
+        else:
+            job["where"] = _restart_in_tab(s, _fresh_chat_command(s, job["note"]))
         job["state"] = "done"
     except Exception as e:  # shown on the dashboard; nothing was closed
         job.update(state="error", error=str(e)[:300])

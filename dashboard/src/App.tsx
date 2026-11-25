@@ -1,8 +1,9 @@
-// The dashboard: 4 tabs (Home, Ask, Agents, Brain), the 3D map (opened from Home), and a phone screen.
+// The dashboard: 5 tabs (Home, Code, Ask, Agents, Brain), the 3D map (opened from Home), and a phone screen.
 import { useState } from 'react'
 import { AgentsPage } from './monitor/AgentsPage'
 import { AskPage } from './monitor/AskPage'
 import { BrainPage } from './monitor/BrainPage'
+import { CodePage } from './monitor/CodePage'
 import { HomePage } from './monitor/HomePage'
 import { MonitorPage } from './monitor/MonitorPage'
 import { PhonePage } from './monitor/PhonePage'
@@ -23,6 +24,7 @@ export default function App() {
 
   if (phone) return <PhonePage onDesktop={() => setPhone(false)} />
   if (view === 'map') return <MonitorPage onNavigate={navigate} />
+  if (view === 'code') return <CodePage onNavigate={navigate} />
   if (view === 'ask') return <AskPage onNavigate={navigate} />
   if (view === 'agents') return <AgentsPage onNavigate={navigate} />
   if (view === 'brain') return <BrainPage onNavigate={navigate} />

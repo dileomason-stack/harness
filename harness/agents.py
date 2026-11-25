@@ -117,7 +117,8 @@ DEFAULT_WISHLIST = """Renting a house in San Luis Obispo, CA, with friends.
 - At least 3 bedrooms
 - Walk or bike to Cal Poly: ideally under 2 miles from campus, on a reasonable bike route
 - Budget: [not set yet, total per month]
-- Move-in: [not set yet]
+- Lease for NEXT school year: starts summer 2027 (June to August); school starts in August, so be in by then
+- Not interested in anything that has to start now
 - Nice to have: parking, laundry in unit, yard"""
 
 
@@ -155,6 +156,12 @@ Alta Vista, Monterey Heights, the Foothill Blvd / Ferrini area, Cerro Romauldo, 
 Farther but bikeable: Laguna Lake, south of downtown, Johnson Ave. Estimate miles to campus from the address or cross
 streets; say "about" and never invent an address.
 
+Timing matters: he wants a lease that STARTS next summer (see the wishlist), not now. Places available now or this
+winter are useless to him; leave them out (at most mention one or two in Market check as price reference). Look for
+pre-leasing: "available June/July/August 2027", "pre-leasing for 2027-28", "next school year", and SLO property managers
+that list student houses months ahead (many post in January to March). If few or none are listed yet, say so plainly,
+name which managers or sites to check back on and roughly when, and keep the list short rather than padding it.
+
 Only real, currently listed places you actually saw. Never make up a price, address or link. If the budget isn't set,
 show a range and note it.
 
@@ -166,7 +173,7 @@ Write markdown:
 # House hunt · {date.today():%b %d}
 ## Best matches
 (up to 8, best first. Each: **address or cross streets**, beds/baths, price per month (and per person for 3-4 people),
-about how far from Cal Poly and by bike in minutes, available date, one line on why it's good or the catch, NEW if new,
+about how far from Cal Poly and by bike in minutes, lease start date (must be summer), one line on why it's good or the catch, NEW if new,
 and the link)
 ## Close, but
 (up to 4 that miss one thing, e.g. 2 bedrooms + a den, or 3 miles out; say what they miss)

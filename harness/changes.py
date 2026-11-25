@@ -4,7 +4,9 @@
              harness/<task>-<id>, starting from the commit the project is on right now.
 2. The agent runs inside that folder with edit tools. Your real folder is never touched.
 3. finish()  saves the agent's work as a commit on its branch (or cleans up if it changed nothing).
-4. You look at the diff in the Changes tab, optionally ask the reviewer agent, then
+4. You look at the diff in the Changes tab, optionally ask the reviewer agent, optionally
+   revise()  send it back with notes (on exact lines, or general): the same agent, in the same copy,
+             fixes them and adds another commit. Repeat until it's right. Then
    merge()   brings the branch into the branch you were on, or
    discard() deletes the copy and the branch.
 
@@ -103,19 +105,39 @@ def finish(meta: dict) -> dict | None:
         return None
     _git(wt, "add", "-A")
     if not _git(wt, "status", "--porcelain"):
-        change["status"] = "no_changes"
-        _cleanup(change)
+        if change.get("rounds"):  # a revision that changed nothing: the earlier work is still there
+            change["status"] = "ready"
+            change["last_round"] = "no further changes"
+        else:
+            change["status"] = "no_changes"
+            _cleanup(change)
     else:
         title = " ".join(change["task"].split())[:72]
         _git(wt, "-c", "user.name=Harness agent", "-c", "user.email=harness@localhost",
              "commit", "-q", "-m", f"harness: {title}", "-m", f"Agent run {meta['run_id']} ({meta.get('model')}).")
         change["status"] = "ready"
+        change.pop("last_round", None)
         change["stats"] = _git(wt, "diff", "--shortstat", f"{change['base_commit']}..HEAD")
         change["files"] = _git(wt, "diff", "--name-status", f"{change['base_commit']}..HEAD").splitlines()
     change["run_status"] = meta.get("status")
     change["finished_at"] = _now()
     _save(change)
     return change
+
+
+def revise(cid: str, notes: str) -> tuple[dict, Project]:
+    """Send a ready change back to its agent with Mason's notes. Returns the change and a Project at its copy."""
+    change = load(cid)
+    if change["status"] != "ready":
+        raise ChangeError(f"This change is {change['status']}; only changes waiting for review can be sent back.")
+    if not Path(change["worktree"]).exists():
+        raise ChangeError("The copy of the project for this change is gone.")
+    change["rounds"] = change.get("rounds", 0) + 1
+    change.setdefault("feedback", []).append({"at": _now(), "notes": notes})
+    change["status"] = "working"
+    change["review"] = None  # the old review was about the old version
+    _save(change)
+    return change, Project(change["project"], Path(change["worktree"]), True)
 
 
 def diff(cid: str) -> str:

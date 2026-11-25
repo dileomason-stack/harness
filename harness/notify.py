@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from . import sessions
+from . import push, sessions
 from .config import HARNESS_ROOT
 from .runner import list_runs
 
@@ -36,9 +36,10 @@ def set_enabled(on: bool) -> None:
     SETTINGS.write_text(json.dumps(data, indent=2))
 
 
-def send(title: str, message: str) -> None:
+def send(title: str, message: str, url: str = "/") -> None:
     if not enabled():
         return
+    threading.Thread(target=push.send, args=(title, message, url), daemon=True).start()  # your phone, if you turned it on
     esc = lambda t: t.replace("\\", "\\\\").replace('"', '\\"')[:200]  # noqa: E731
     subprocess.run(["osascript", "-e", f'display notification "{esc(message)}" with title "{esc(title)}" sound name "Glass"'],
                    capture_output=True, timeout=10)
@@ -60,6 +61,12 @@ def after_run(meta: dict) -> None:
         send("Change ready to review", f"{project}: {prompt[:80]}")
     elif meta.get("review_of"):
         send("Reviewer finished", f"{project}: verdict is on the Changes tab.")
+    elif prompt.startswith("Bug hunt for "):
+        send("Bug hunt done", f"{project}: report is on Agents → Bug hunter.")
+    elif prompt.startswith("Application help: "):
+        send("Application draft ready", "Agents → Application helper.")
+    elif prompt.startswith("House hunt: "):
+        send("House hunt done", "New listings are on Agents → House hunter.")
 
 
 def watch_sessions(every: float = 5) -> None:

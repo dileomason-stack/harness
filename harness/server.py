@@ -537,6 +537,46 @@ def discard_change(cid: str):
         raise HTTPException(409, str(e))
 
 
+class LineNote(BaseModel):
+    file: str
+    line: str = ""     # "line 42" / "removed line" (shown to the agent as-is)
+    code: str = ""     # the line's text, so the agent can find it even if numbers shift
+    note: str = Field(..., max_length=4000)
+
+
+class Revision(BaseModel):
+    notes: list[LineNote] = []
+    message: str = Field("", max_length=20_000)
+
+
+@app.post("/api/changes/{cid}/revise")
+def revise_change(cid: str, req: Revision):
+    """Send it back: the same agent fixes your notes in the same copy (and remembers what it did)."""
+    c = _change_or_404(cid)
+    if not req.notes and not req.message.strip():
+        raise HTTPException(400, "Add a note on a line, or say what to fix.")
+    lines = [f"- {n.file} ({n.line or 'near'}: `{n.code.strip()[:160]}`): {n.note.strip()}" for n in req.notes]
+    notes = "\n".join(lines) + (("\n" if lines else "") + req.message.strip() if req.message.strip() else "")
+    prompt = (f"Mason looked at your change (the task was: {c['task']!r}) and wants these fixed before he merges it.\n\n"
+              f"{notes}\n\nFix them in this same copy. Keep the rest of your work unless a note says otherwise. "
+              "When you're done, reply with a short list: each note and what you did about it.")
+    meta = read_meta(c["run_id"]) if c.get("run_id") else None
+    session = (meta or {}).get("session_id")
+    try:
+        change, project = changes.revise(cid, notes)
+    except changes.ChangeError as e:
+        raise HTTPException(409, str(e))
+    cfg = RunConfig(project, prompt, model=(meta or {}).get("model") or "sonnet", max_turns=25, token_budget=300_000,
+                    profile="edit", change_id=cid, session_id=session, resume=bool(session))
+    try:
+        live = manager.start(cfg)
+    except TooManyRuns as e:
+        c2 = changes.load(cid); c2["status"] = "ready"; changes._save(c2)
+        raise HTTPException(429, str(e))
+    changes.attach_run(cid, live.run_id)
+    return {"run_id": live.run_id, "round": change["rounds"]}
+
+
 @app.post("/api/changes/{cid}/review")
 def review_change(cid: str):
     """The change reviewer: a second, read-only agent checks the diff for bugs."""
@@ -1167,6 +1207,161 @@ def agents_run(agent_id: str, req: AgentRun):
         return {"run_id": manager.start(cfg).run_id}
     except TooManyRuns as e:
         raise HTTPException(429, str(e))
+
+
+# ---------- Phone pings (web push) ----------
+
+from . import push  # noqa: E402
+
+
+class PushSub(BaseModel):
+    endpoint: str
+    keys: dict
+
+
+@app.get("/api/push")
+def push_info():
+    return {"key": push.public_key(), "phones": push.count()}
+
+
+@app.post("/api/push/subscribe")
+def push_subscribe(sub: PushSub):
+    try:
+        n = push.subscribe(sub.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    push.send("Phone pings are on", "You'll get a ping here when Claude finishes or something needs you.")
+    return {"phones": n}
+
+
+@app.post("/api/push/unsubscribe")
+def push_unsubscribe(sub: PushSub):
+    push.unsubscribe(sub.endpoint)
+    return {"phones": push.count()}
+
+
+# ---------- Code tabs: Claude Code chats inside the dashboard ----------
+
+from fastapi import WebSocket, WebSocketDisconnect  # noqa: E402
+from fastapi import Request  # noqa: E402
+
+from . import terminals  # noqa: E402
+
+terminals.load()
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
+
+
+def _local_only(host: str | None) -> None:
+    """The terminal is a keyboard into this Mac: only from the Mac itself, never via the Tailscale address."""
+    if (host or "").rsplit(":", 1)[0] not in LOCAL_HOSTS:
+        raise HTTPException(403, "Code tabs only work on the Mac itself.")
+
+
+class TabOpen(BaseModel):
+    project: str
+    session_id: str = ""   # continue this chat instead of starting a new one
+    title: str = ""
+
+
+@app.get("/api/tabs")
+def tabs_list(request: Request):
+    _local_only(request.headers.get("host"))
+    out = []
+    for t in terminals.listing():
+        s = sessions.find(t["session_id"])
+        out.append(t | {"status": s.status() if (s and t["alive"]) else ("closed" if not t["alive"] else "new"),
+                        "label": s.label if s else "", "context": s.context if s else 0})
+    return out
+
+
+@app.post("/api/tabs")
+def tabs_open(req: TabOpen, request: Request):
+    _local_only(request.headers.get("host"))
+    try:
+        project = get_project(req.project)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if req.session_id:
+        existing = terminals.by_session(req.session_id)
+        if existing:
+            return existing.info()
+        s = sessions.find(req.session_id)
+        if s is None:
+            raise HTTPException(404, "Couldn't find that chat.")
+        if sessions.terminal_process_for(s):
+            raise HTTPException(409, "That chat is still open in Terminal. Quit it there first (or keep using it there).")
+        t = terminals.open_tab(project.name, Path(s.cwd) if s.cwd and Path(s.cwd).is_dir() else project.path,
+                               title=req.title or s.label, resume=req.session_id)
+    else:
+        t = terminals.open_tab(project.name, project.path, title=req.title or project.name)
+    return t.info()
+
+
+@app.get("/api/tabs/recent")
+def tabs_recent(request: Request):
+    """Recent Claude Code chats you could continue in a tab (not already open in one)."""
+    _local_only(request.headers.get("host"))
+    from .monitor import _harness_session_ids
+    open_ids = {t["session_id"] for t in terminals.listing()}
+    out = []
+    for s in sessions.recent_sessions(hours=24 * 5, exclude=_harness_session_ids() | open_ids)[:12]:
+        out.append({"session_id": s.session_id, "label": s.label, "project": sessions.main_project(s) or Path(s.cwd or "~").name,
+                    "last": s.last_ts, "in_terminal": bool(sessions.terminal_process_for(s))})
+    return out
+
+
+@app.post("/api/tabs/{tid}/reopen")
+def tabs_reopen(tid: str, request: Request):
+    _local_only(request.headers.get("host"))
+    if tid not in terminals.tabs:
+        raise HTTPException(404, "No such tab.")
+    return terminals.reopen(tid).info()
+
+
+@app.post("/api/tabs/{tid}/rename")
+def tabs_rename(tid: str, body: dict, request: Request):
+    _local_only(request.headers.get("host"))
+    if tid not in terminals.tabs:
+        raise HTTPException(404, "No such tab.")
+    terminals.rename(tid, str(body.get("title", "")))
+    return {"ok": True}
+
+
+@app.delete("/api/tabs/{tid}")
+def tabs_close(tid: str, request: Request):
+    _local_only(request.headers.get("host"))
+    terminals.close(tid)
+    return {"ok": True}
+
+
+@app.websocket("/api/tabs/{tid}/ws")
+async def tabs_ws(ws: WebSocket, tid: str):
+    if (ws.headers.get("host") or "").rsplit(":", 1)[0] not in LOCAL_HOSTS or tid not in terminals.tabs:
+        await ws.close(code=4403)
+        return
+    await ws.accept()
+    t = terminals.tabs[tid]
+    loop, q = asyncio.get_running_loop(), asyncio.Queue()
+    t.listeners.add((loop, q))
+    await ws.send_bytes(bytes(t.buffer))
+
+    async def pump():
+        while True:
+            await ws.send_bytes(await q.get())
+
+    sender = asyncio.create_task(pump())
+    try:
+        while True:
+            msg = json.loads(await ws.receive_text())
+            if msg.get("type") == "input":
+                terminals.tabs[tid].write(str(msg.get("data", "")))
+            elif msg.get("type") == "resize":
+                terminals.tabs[tid].resize(int(msg.get("cols", 120)), int(msg.get("rows", 32)))
+    except (WebSocketDisconnect, KeyError, RuntimeError):
+        pass
+    finally:
+        sender.cancel()
+        t.listeners.discard((loop, q))
 
 
 manager.on_finish.append(notify.after_run)  # last: everything else is saved before the ping

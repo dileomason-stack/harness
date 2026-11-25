@@ -1,6 +1,6 @@
 // Changes: give an agent an editing task, watch it work on its own branch, read exactly what it
 // changed, optionally ask the reviewer agent, then Merge or Discard.
-import { Check, GitBranch, GitMerge, Loader2, Play, ShieldCheck, Trash2, TriangleAlert } from 'lucide-react'
+import { Check, GitBranch, GitMerge, Loader2, Play, ShieldCheck, Trash2, TriangleAlert, Undo2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { usePolling, useRunStream } from '../api'
 import { Markdown } from '../components/bits'
@@ -13,7 +13,7 @@ interface Review { verdict: 'looks_good' | 'has_concerns'; summary: string; issu
 interface Change {
   id: string; project: string; task: string; status: string; branch: string; base_branch: string
   created_at: string; finished_at?: string; stats?: string; run_id: string | null; review: Review | null
-  diff?: string; agent_summary?: string | null
+  diff?: string; agent_summary?: string | null; rounds?: number; last_round?: string
 }
 
 const STATUS_STYLE: Record<string, string> = {
@@ -23,7 +23,12 @@ const STATUS_STYLE: Record<string, string> = {
 }
 const STATUS_LABEL: Record<string, string> = { ready: 'to review', no_changes: 'no changes' }
 
-function DiffView({ diff }: { diff: string }) {
+export interface LineNote { file: string; line: string; code: string; note: string }
+
+// The diff, line by line. When `onNote` is given, click any line to leave a note on it for the agent.
+function DiffView({ diff, notes, onNote }: { diff: string; notes?: Record<string, LineNote>; onNote?: (key: string, n: LineNote | null) => void }) {
+  const [editing, setEditing] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
   if (!diff.trim()) return <p className="text-xs text-dim">No differences.</p>
   const files = diff.split(/^diff --git /m).filter(Boolean)
   return (
@@ -32,16 +37,52 @@ function DiffView({ diff }: { diff: string }) {
         const lines = f.split('\n')
         const name = (lines[0].match(/ b\/(.+)$/) ?? [])[1] ?? lines[0]
         const body = lines.slice(lines.findIndex((l) => l.startsWith('@@')))
+        let newLine = 0
+        const rows = body.map((l) => {
+          const hunk = l.match(/^@@ -\d+(?:,\d+)? \+(\d+)/)
+          if (hunk) { newLine = Number(hunk[1]); return { l, where: '' } }
+          if (l.startsWith('-')) return { l, where: 'removed line' }
+          const where = `line ${newLine}`
+          newLine += 1
+          return { l, where }
+        })
         return (
           <div key={i} className="overflow-hidden rounded-lg border border-line">
             <div className="border-b border-line bg-white/[0.04] px-3 py-1.5 font-mono text-[11px] font-semibold text-bright">{name}</div>
-            <pre className="overflow-x-auto bg-black/40 py-1 font-mono text-[11px] leading-[1.55]">
-              {body.map((l, j) => (
-                <div key={j} className={`px-3 ${l.startsWith('+') ? 'bg-[#4ade80]/10 text-[#86efac]' : l.startsWith('-') ? 'bg-[#ff6b6b]/10 text-[#fca5a5]' : l.startsWith('@@') ? 'text-cyan/70' : 'text-dim'}`}>
-                  {l || ' '}
-                </div>
-              ))}
-            </pre>
+            <div className="overflow-x-auto bg-black/40 py-1 font-mono text-[11px] leading-[1.55]">
+              {rows.map(({ l, where }, j) => {
+                const key = `${i}:${j}`
+                const note = notes?.[key]
+                const canNote = !!onNote && !!where
+                return (
+                  <div key={j}>
+                    <div onClick={() => { if (canNote) { setEditing(key); setDraft(note?.note ?? '') } }}
+                      title={canNote ? 'Click to leave a note on this line' : undefined}
+                      className={`whitespace-pre px-3 ${canNote ? 'cursor-pointer hover:outline hover:outline-1 hover:outline-cyan/40' : ''} ${l.startsWith('+') ? 'bg-[#4ade80]/10 text-[#86efac]' : l.startsWith('-') ? 'bg-[#ff6b6b]/10 text-[#fca5a5]' : l.startsWith('@@') ? 'text-cyan/70' : 'text-dim'}`}>
+                      {l || ' '}
+                    </div>
+                    {note && editing !== key && (
+                      <div onClick={() => { setEditing(key); setDraft(note.note) }}
+                        className="mx-3 my-1 cursor-pointer whitespace-normal rounded-md border border-cyan/40 bg-cyan/10 px-2 py-1 font-sans text-[12px] text-bright">💬 {note.note}</div>
+                    )}
+                    {editing === key && onNote && (
+                      <div className="mx-3 my-1 rounded-md border border-cyan/50 bg-black/60 p-2 font-sans">
+                        <textarea autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} rows={2}
+                          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { onNote(key, draft.trim() ? { file: name, line: where, code: l.slice(1), note: draft.trim() } : null); setEditing(null) } }}
+                          placeholder="What's wrong here, or what should it do instead?"
+                          className="w-full resize-y rounded border border-line bg-black/40 p-1.5 text-[12px] text-bright outline-none focus:border-cyan/50" />
+                        <div className="mt-1 flex justify-end gap-2 text-[11px]">
+                          {note && <button onClick={() => { onNote(key, null); setEditing(null) }} className="mr-auto text-[#ff6b6b]">Delete note</button>}
+                          <button onClick={() => setEditing(null)} className="text-dim">Cancel</button>
+                          <button onClick={() => { onNote(key, draft.trim() ? { file: name, line: where, code: l.slice(1), note: draft.trim() } : null); setEditing(null) }}
+                            className="rounded bg-cyan px-2 py-0.5 font-semibold text-black">Save note</button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
           </div>
         )
       })}
@@ -65,11 +106,14 @@ export function ChangesPage({ onNavigate, bare = false }: { onNavigate: (p: Page
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [reviewRun, setReviewRun] = useState<string | null>(null)
+  const [notes, setNotes] = useState<Record<string, LineNote>>({})
+  const [general, setGeneral] = useState('')
   const reviewItems = useRunStream(reviewRun)
 
   useEffect(() => { if (!task.project && projects?.length) setTask((t) => ({ ...t, project: projects.find((p) => p.is_git)?.name ?? '' })) }, [projects, task.project])
 
   // Load the open change; refresh while the agent or reviewer is working.
+  useEffect(() => { setNotes({}); setGeneral('') }, [selected])
   useEffect(() => {
     if (!selected) { setDetail(null); return }
     let alive = true
@@ -109,6 +153,22 @@ export function ChangesPage({ onNavigate, bare = false }: { onNavigate: (p: Page
     } catch (e) { setError((e as Error).message) } finally { setBusy(null) }
   }
 
+  async function sendBack() {
+    if (!detail) return
+    setBusy('revise')
+    try {
+      await post(`/api/changes/${detail.id}/revise`, { notes: Object.values(notes), message: general })
+      setNotes({}); setGeneral(''); refresh()
+    } catch (e) { setError((e as Error).message) } finally { setBusy(null) }
+  }
+
+  function reviewerConcerns() {
+    const r = detail?.review
+    if (!r) return
+    setGeneral((g) => (g ? g + '\n' : '') + 'The reviewer found:\n' + r.issues.map((i) => `- ${i.file}: ${i.problem}`).join('\n'))
+  }
+
+  const noteCount = Object.keys(notes).length
   const gitProjects = (projects ?? []).filter((p) => p.is_git)
   return (
     <div className="monitor flex h-full flex-col font-sans">
@@ -222,7 +282,31 @@ export function ChangesPage({ onNavigate, bare = false }: { onNavigate: (p: Page
                   {detail.diff !== undefined && detail.diff !== '' && (
                     <section>
                       <div className="mb-2 font-mono text-[10px] uppercase tracking-[0.18em] text-cyan">Exactly what changed</div>
-                      <DiffView diff={detail.diff} />
+                      {detail.status === 'ready' && <p className="mb-2 text-[12px] text-dim">Something not right? Click any line to leave a note on it, then send it back below.</p>}
+                      <DiffView diff={detail.diff} notes={notes}
+                        onNote={detail.status === 'ready' ? (k, n) => setNotes((x) => { const y = { ...x }; if (n) y[k] = n; else delete y[k]; return y }) : undefined} />
+                    </section>
+                  )}
+                  {detail.status === 'ready' && (
+                    <section className="rounded-xl border border-cyan/30 bg-cyan/[0.04] p-4">
+                      <div className="mb-2 flex items-center gap-2 font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-cyan">
+                        <Undo2 className="size-3" />Send it back to fix
+                        {(detail.rounds ?? 0) > 0 && <span className="ml-auto normal-case tracking-normal text-dim">sent back {detail.rounds}× so far{detail.last_round ? ` · last time: ${detail.last_round}` : ''}</span>}
+                      </div>
+                      <textarea value={general} onChange={(e) => setGeneral(e.target.value)} rows={3}
+                        placeholder={noteCount ? 'Anything else? (optional)' : 'What should it fix? Or click lines in the diff above to leave notes on them.'}
+                        className="w-full resize-y rounded-lg border border-line bg-black/40 p-2 text-[13px] text-bright outline-none placeholder:text-dim/70 focus:border-cyan/50" />
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        {noteCount > 0 && <span className="text-[12px] text-cyan">💬 {noteCount} note{noteCount > 1 ? 's' : ''} on lines</span>}
+                        {detail.review && detail.review.issues.length > 0 && (
+                          <button onClick={reviewerConcerns} className="rounded-lg border border-line px-2.5 py-1 text-[12px] text-dim hover:text-bright">Add the reviewer's concerns</button>
+                        )}
+                        <button onClick={sendBack} disabled={busy === 'revise' || (!noteCount && !general.trim())}
+                          className="ml-auto flex items-center gap-1.5 rounded-lg bg-cyan px-3 py-1.5 text-[12px] font-semibold text-black disabled:opacity-40">
+                          {busy === 'revise' ? <Loader2 className="size-3 animate-spin" /> : <Undo2 className="size-3" />}Send back
+                        </button>
+                      </div>
+                      <p className="mt-2 text-[11px] text-dim">The same agent picks up where it left off, in the same copy, and you review again. Nothing touches your project until Merge.</p>
                     </section>
                   )}
                   {['merged', 'discarded', 'no_changes'].includes(detail.status) && (

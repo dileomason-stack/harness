@@ -1,0 +1,196 @@
+"""Code tabs: real Claude Code chats running inside the dashboard, one per tab (like Orca).
+
+Each tab is the normal interactive `claude`, in a project folder, attached to a pseudo-terminal the
+dashboard draws with xterm.js. Each tab gets its own conversation id up front (--session-id), so:
+  - the rest of the harness (Needs you, usage, hand-off) sees it like any other Claude Code chat, and
+  - after the dashboard restarts, a tab shows as closed and Reopen continues it (--resume).
+
+Desktop only: the terminal is a keyboard into your Mac, so it refuses connections that come through
+the Tailscale address (your phone) and only answers on this Mac itself.
+"""
+from __future__ import annotations
+
+import asyncio
+import fcntl
+import json
+import os
+import pty
+import shlex
+import signal
+import struct
+import subprocess
+import termios
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from .config import HARNESS_ROOT
+
+SAVED = HARNESS_ROOT / "workspace" / "terminals.json"
+SCROLLBACK = 400_000  # bytes of output kept per tab, replayed when you switch back to it
+_lock = threading.Lock()
+
+
+class Term:
+    def __init__(self, tid: str, project: str, cwd: str, session_id: str, title: str):
+        self.id, self.project, self.cwd, self.session_id, self.title = tid, project, cwd, session_id, title
+        self.proc: subprocess.Popen | None = None
+        self.fd: int | None = None
+        self.buffer = bytearray()
+        self.listeners: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue]] = set()
+        self.started = time.time()
+        self.size = (120, 32)
+        self.gen = 0  # which run of `claude` this tab is on (a hand-off or Reopen starts a new one)
+
+    @property
+    def alive(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def info(self) -> dict:
+        return {"id": self.id, "project": self.project, "cwd": self.cwd, "session_id": self.session_id,
+                "title": self.title, "alive": self.alive, "started": self.started}
+
+    # --- running it ---
+
+    def spawn(self, args: list[str]) -> None:
+        master, slave = pty.openpty()
+        env = os.environ.copy()
+        env.pop("ANTHROPIC_API_KEY", None)  # your plan, never a paid API key
+        env.update(TERM="xterm-256color", COLORTERM="truecolor", HARNESS_TAB=self.id)
+        self.proc = subprocess.Popen(["claude", *args], cwd=self.cwd, stdin=slave, stdout=slave, stderr=slave,
+                                     env=env, start_new_session=True, close_fds=True)
+        os.close(slave)
+        self.fd = master
+        self.gen += 1
+        self.resize(*self.size)
+        threading.Thread(target=self._read, args=(master, self.gen), daemon=True).start()
+
+    def _read(self, fd: int, gen: int) -> None:
+        while True:
+            try:
+                data = os.read(fd, 65536)
+            except OSError:
+                data = b""
+            if not data:
+                break
+            self.buffer += data
+            if len(self.buffer) > SCROLLBACK:
+                del self.buffer[: len(self.buffer) - SCROLLBACK]
+            self._broadcast(data)
+        if gen == self.gen:  # not replaced by a newer chat in this tab
+            note = b"\r\n\x1b[2m[chat closed. Reopen to continue it.]\x1b[0m\r\n"
+            self.buffer += note
+            self._broadcast(note)
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        if self.fd == fd:
+            self.fd = None
+
+    def _broadcast(self, data: bytes) -> None:
+        for loop, q in list(self.listeners):
+            loop.call_soon_threadsafe(q.put_nowait, data)
+
+    def write(self, data: str) -> None:
+        if self.fd is not None:
+            os.write(self.fd, data.encode())
+
+    def resize(self, cols: int, rows: int) -> None:
+        self.size = (max(20, min(cols, 500)), max(5, min(rows, 200)))
+        if self.fd is not None:
+            fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", self.size[1], self.size[0], 0, 0))
+
+    def stop(self) -> None:
+        if self.alive:
+            try:
+                os.killpg(self.proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            for _ in range(30):
+                if not self.alive:
+                    break
+                time.sleep(0.1)
+
+
+tabs: dict[str, Term] = {}
+
+
+def _save() -> None:
+    SAVED.parent.mkdir(parents=True, exist_ok=True)
+    SAVED.write_text(json.dumps([{k: v for k, v in t.info().items() if k != "alive"} for t in tabs.values()], indent=2))
+
+
+def load() -> None:
+    """At startup: bring back last time's tabs, closed (Reopen continues each chat)."""
+    try:
+        for d in json.loads(SAVED.read_text()):
+            t = Term(d["id"], d["project"], d["cwd"], d["session_id"], d.get("title", ""))
+            t.started = d.get("started", time.time())
+            t.buffer += b"\x1b[2m[The dashboard restarted. Press Reopen to continue this chat.]\x1b[0m\r\n"
+            tabs[t.id] = t
+    except (OSError, json.JSONDecodeError, KeyError):
+        pass
+
+
+def listing() -> list[dict]:
+    return [t.info() for t in sorted(tabs.values(), key=lambda t: t.started)]
+
+
+def open_tab(project: str, cwd: Path, title: str = "", resume: str | None = None, first: str = "") -> Term:
+    """A new tab: a fresh chat (or, with resume=<id>, an existing one) in that folder."""
+    with _lock:
+        sid = resume or str(uuid.uuid4())
+        t = Term(uuid.uuid4().hex[:8], project, str(cwd), sid, title or project)
+        t.spawn(["--resume", sid] if resume else ["--session-id", sid, *([first] if first else [])])
+        tabs[t.id] = t
+        _save()
+    return t
+
+
+def reopen(tid: str) -> Term:
+    t = tabs[tid]
+    if not t.alive:
+        t.buffer += b"\r\n"
+        t.spawn(["--resume", t.session_id])
+    return t
+
+
+def restart_fresh(tid: str, first: str, title: str = "") -> Term:
+    """Hand-off: close this tab's chat and start a new one in the same tab, with a first message."""
+    t = tabs[tid]
+    t.stop()
+    t.session_id = str(uuid.uuid4())
+    if title:
+        t.title = title
+    t.buffer += b"\x1b[2J\x1b[H"  # clear the screen for the new chat
+    t._broadcast(b"\x1b[2J\x1b[H")
+    t.spawn(["--session-id", t.session_id, first])
+    _save()
+    return t
+
+
+def close(tid: str) -> None:
+    t = tabs.pop(tid, None)
+    if t:
+        t.stop()
+    _save()
+
+
+def rename(tid: str, title: str) -> None:
+    tabs[tid].title = title.strip()[:60] or tabs[tid].title
+    _save()
+
+
+def by_session(session_id: str) -> Term | None:
+    return next((t for t in tabs.values() if t.session_id == session_id and t.alive), None)
+
+
+def stop_all() -> None:
+    for t in tabs.values():
+        t.stop()
+
+
+def command_line(t: Term) -> str:  # for "open in Terminal instead"
+    return f"cd {shlex.quote(t.cwd)} && claude --resume {t.session_id}"

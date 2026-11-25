@@ -238,7 +238,8 @@ def terminal_process_for(s: Session) -> dict | None:
         if s.session_id in p["args"]:
             return p
     # Otherwise: a plain `claude` in the same folder, if this is the newest session there.
-    same_folder = [p for p in live if s.cwd and p["cwd"] == s.cwd and "--resume" not in p["args"]]
+    same_folder = [p for p in live if s.cwd and p["cwd"] == s.cwd and "--resume" not in p["args"]
+                   and "--session-id" not in p["args"]]  # (dashboard Code tabs always name their chat)
     if len(same_folder) == 1:
         newest = max((x for x in recent_sessions(hours=24 * 7) if x.cwd == s.cwd), key=lambda x: x.mtime, default=None)
         if newest and newest.session_id == s.session_id:
