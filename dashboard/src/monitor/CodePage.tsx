@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react'
 import { usePolling } from '../api'
 import { timeAgo } from '../format'
 import type { Project } from '../types'
-import { TopBar, type Page } from './TopBar'
+import type { Page } from './TopBar'
 
 interface Tab { id: string; project: string; title: string; session_id: string; alive: boolean; status: string; label: string; context: number }
 interface Recent { session_id: string; label: string; project: string; last: string; in_terminal: boolean }
@@ -62,11 +62,18 @@ function TermView({ id, active }: { id: string; active: boolean }) {
   return <div ref={box} className={`absolute inset-0 p-2 ${active ? '' : 'invisible'}`} />
 }
 
+// One color per chat: green = Claude is working, yellow = your turn, red = too long (hand it off), gray = closed.
+const LONG = 80_000
+function state(t: Tab): { color: string; text: string; pulse?: boolean } {
+  if (!t.alive) return { color: '#5b6b7a', text: 'Closed' }
+  if (t.status === 'working') return { color: '#4ade80', text: 'Working', pulse: true }
+  if (t.context >= LONG) return { color: '#ff5d5d', text: 'Getting long: hand it off' }
+  return { color: '#ffb020', text: 'Your turn' }
+}
+
 function Dot({ tab }: { tab: Tab }) {
-  if (!tab.alive) return <span className="size-2 shrink-0 rounded-full bg-white/20" title="closed" />
-  if (tab.status === 'working') return <span className="size-2 shrink-0 animate-pulse rounded-full bg-[#4ade80]" title="Claude is working" />
-  if (tab.status === 'waiting') return <span className="size-2 shrink-0 rounded-full bg-[#ffb020]" title="Your turn" />
-  return <span className="size-2 shrink-0 rounded-full bg-cyan/60" title="ready" />
+  const s = state(tab)
+  return <span title={s.text} className={`size-2.5 shrink-0 rounded-full ${s.pulse ? 'animate-pulse' : ''}`} style={{ background: s.color }} />
 }
 
 function NewTab({ onOpened, onClose }: { onOpened: (id: string) => void; onClose: () => void }) {
@@ -126,11 +133,10 @@ function NewTab({ onOpened, onClose }: { onOpened: (id: string) => void; onClose
   )
 }
 
-export function CodePage({ onNavigate }: { onNavigate: (p: Page) => void }) {
+export function CodePage(_: { onNavigate: (p: Page) => void }) {
   const [tabs, refresh] = usePolling(() => (LOCAL ? fetch('/api/tabs').then((r) => r.json() as Promise<Tab[]>) : Promise.resolve([] as Tab[])), 2000)
   const [active, setActive] = useState<string | null>(loadActive)
   const [adding, setAdding] = useState(false)
-  const [renaming, setRenaming] = useState<string | null>(null)
   const [handing, setHanding] = useState(false)
   const list = tabs ?? []
   const current = list.find((t) => t.id === active) ?? list[list.length - 1] ?? null
@@ -144,7 +150,6 @@ export function CodePage({ onNavigate }: { onNavigate: (p: Page) => void }) {
     refresh()
   }
   async function reopen(id: string) { await post(`/api/tabs/${id}/reopen`); refresh() }
-  async function rename(id: string, title: string) { await post(`/api/tabs/${id}/rename`, { title }); setRenaming(null); refresh() }
   async function handOff(t: Tab) {
     setHanding(true)
     await post(`/api/sessions/${t.session_id}/handoff`).catch(() => {})
@@ -152,61 +157,59 @@ export function CodePage({ onNavigate }: { onNavigate: (p: Page) => void }) {
   }
 
   if (!LOCAL) {
-    return (
-      <div className="monitor flex h-full flex-col font-sans">
-        <TopBar active="code" onNavigate={onNavigate} />
-        <div className="grid flex-1 place-items-center p-6 text-center text-[14px] text-dim">Code tabs only open on the Mac itself (they're a keyboard into it).</div>
-      </div>
-    )
+    return <div className="monitor grid h-full place-items-center p-6 text-center text-[14px] text-dim">Code tabs only open on the Mac itself (they're a keyboard into it).</div>
   }
 
+  // Name each chat by its project; a second chat in the same project gets a number.
+  const seen: Record<string, number> = {}
+  const names = Object.fromEntries(list.map((t) => { seen[t.project] = (seen[t.project] ?? 0) + 1; return [t.id, seen[t.project] > 1 ? `${t.project} ${seen[t.project]}` : t.project] }))
+  const cur = current ? state(current) : null
+
   return (
-    <div className="monitor flex h-full flex-col font-sans">
-      <TopBar active="code" onNavigate={onNavigate} />
-      {/* the tab strip */}
-      <div className="relative flex shrink-0 items-end gap-1 border-b border-line px-3 pt-2">
-        {list.map((t) => (
-          <div key={t.id} onClick={() => setActive(t.id)} onDoubleClick={() => setRenaming(t.id)}
-            className={`group flex max-w-[240px] cursor-pointer items-center gap-2 rounded-t-lg border border-b-0 px-3 py-1.5 text-[12.5px] ${current?.id === t.id ? 'border-line bg-[#05080f] text-bright' : 'border-transparent text-dim hover:bg-white/[0.04] hover:text-bright'}`}>
-            <Dot tab={t} />
-            {renaming === t.id ? (
-              <input autoFocus defaultValue={t.title} onClick={(e) => e.stopPropagation()}
-                onBlur={(e) => rename(t.id, e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') rename(t.id, (e.target as HTMLInputElement).value); if (e.key === 'Escape') setRenaming(null) }}
-                className="w-[140px] bg-transparent outline-none" />
-            ) : (
-              <span className="truncate" title={`${t.project}${t.label ? ' · ' + t.label : ''}\nDouble-click to rename`}>{t.title}</span>
-            )}
-            <button onClick={(e) => { e.stopPropagation(); close(t.id) }} aria-label="Close tab"
-              className="ml-1 opacity-0 transition group-hover:opacity-100"><X className="size-3.5" /></button>
-          </div>
-        ))}
-        <div className="relative">
-          <button onClick={() => setAdding((a) => !a)} aria-label="New chat" className="mb-1 rounded-md p-1.5 text-dim hover:bg-white/[0.06] hover:text-cyan"><Plus className="size-4" /></button>
+    <div className="monitor flex h-full font-sans">
+      <div className="relative flex w-[190px] shrink-0 flex-col border-r border-line">
+        <div className="relative flex items-center px-3 py-2.5">
+          <span className="text-[12px] font-semibold text-bright">Chats</span>
+          <button onClick={() => setAdding((a) => !a)} aria-label="New chat" className="ml-auto rounded-md p-1 text-dim hover:bg-white/[0.06] hover:text-cyan"><Plus className="size-4" /></button>
           {adding && <NewTab onOpened={(id) => { setActive(id); setAdding(false); refresh() }} onClose={() => setAdding(false)} />}
         </div>
-        {current && (
-          <div className="mb-1 ml-auto flex items-center gap-2 text-[12px] text-dim">
-            <span>{current.project}{current.alive ? (current.status === 'working' ? ' · working…' : current.status === 'waiting' ? ' · your turn' : '') : ' · closed'}</span>
-            {current.alive && current.status !== 'working' && current.context > 0 && (
-              <button onClick={() => handOff(current)} disabled={handing} title="Write a handoff note and continue in a fresh chat, in this same tab"
-                className="flex items-center gap-1 rounded-md border border-line px-2 py-1 hover:text-bright disabled:opacity-50">
-                {handing ? <Loader2 className="size-3 animate-spin" /> : <RefreshCw className="size-3" />}Hand off
-              </button>
-            )}
-            {!current.alive && (
-              <button onClick={() => reopen(current.id)} className="flex items-center gap-1 rounded-md bg-cyan px-2 py-1 font-semibold text-black"><RotateCcw className="size-3" />Reopen</button>
-            )}
-          </div>
-        )}
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+          {list.map((t) => (
+            <div key={t.id} onClick={() => setActive(t.id)}
+              className={`group flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] ${current?.id === t.id ? 'bg-white/[0.07] text-bright' : 'text-dim hover:bg-white/[0.04] hover:text-bright'}`}>
+              <Dot tab={t} />
+              <span className="flex-1 truncate">{names[t.id]}</span>
+              <button onClick={(e) => { e.stopPropagation(); close(t.id) }} aria-label="Close chat" className="opacity-0 transition group-hover:opacity-100"><X className="size-3.5" /></button>
+            </div>
+          ))}
+        </div>
       </div>
-      {/* the terminals */}
-      <div className="relative min-h-0 flex-1 bg-[#05080f]">
-        {list.map((t) => <TermView key={t.id} id={t.id} active={current?.id === t.id} />)}
-        {list.length === 0 && (
-          <div className="grid h-full place-items-center text-center text-dim">
-            <div><SquareTerminal className="mx-auto size-8 text-cyan" /><p className="mt-2 text-[13px]">Press + to start a Claude Code chat in one of your projects.</p></div>
+      <div className="flex min-w-0 flex-1 flex-col">
+        {current && cur && (
+          <div className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-2 text-[12px] text-dim">
+            <span className="font-medium text-bright">{names[current.id]}</span>
+            <span style={{ color: cur.color }}>{cur.text}</span>
+            <div className="ml-auto flex items-center gap-2">
+              {current.alive && current.status !== 'working' && current.context > 0 && (
+                <button onClick={() => handOff(current)} disabled={handing} title="Write a handoff note and continue in a fresh chat, in this same tab"
+                  className="flex items-center gap-1 rounded-md border border-line px-2 py-1 hover:text-bright disabled:opacity-50">
+                  {handing ? <Loader2 className="size-3 animate-spin" /> : <RefreshCw className="size-3" />}Hand off
+                </button>
+              )}
+              {!current.alive && (
+                <button onClick={() => reopen(current.id)} className="flex items-center gap-1 rounded-md bg-cyan px-2 py-1 font-semibold text-black"><RotateCcw className="size-3" />Reopen</button>
+              )}
+            </div>
           </div>
         )}
+        <div className="relative min-h-0 flex-1 bg-[#05080f]">
+          {list.map((t) => <TermView key={t.id} id={t.id} active={current?.id === t.id} />)}
+          {list.length === 0 && (
+            <div className="grid h-full place-items-center text-center text-dim">
+              <div><SquareTerminal className="mx-auto size-8 text-cyan" /><p className="mt-2 text-[13px]">Press + to start a Claude Code chat in one of your projects.</p></div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   )

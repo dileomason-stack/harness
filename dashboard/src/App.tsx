@@ -15,7 +15,7 @@ import { openAgent, type Page } from './monitor/TopBar'
 const OLD_PAGES: Record<string, string> = { changes: 'code_change', queue: 'later', showcase: 'showcase', history: 'history' }
 
 export default function App() {
-  const [view, setView] = useState<Page>('home')
+  const [view, setView] = useState<Page>(['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ? 'code' : 'home')
   // Phones get their own one-thumb screen (unless you asked for the full dashboard).
   const [phone, setPhone] = useState(() => window.matchMedia('(max-width: 700px)').matches)
   // A ping about houses opens /#houses: the House hunter here, or the Houses section on the phone.

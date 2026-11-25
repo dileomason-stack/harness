@@ -16,14 +16,13 @@ import threading
 import time
 from datetime import datetime, timedelta
 
-from . import gardener, plan, review
+from . import gardener, plan
 from .config import HARNESS_ROOT
 from .runner import list_runs
 
 SETTINGS = HARNESS_ROOT / "workspace" / "settings.json"
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-DEFAULTS = {"daily_review": {"on": True, "time": "08:00"},
-            "gardener": {"on": True, "day": "sun", "time": "09:00"},
+DEFAULTS = {"gardener": {"on": True, "day": "sun", "time": "09:00"},
             # Cal West posts the coming week's showings on Fridays: check Saturday morning.
             "house_hunter": {"on": True, "day": "sat", "time": "10:00"}}
 
@@ -81,10 +80,6 @@ def next_runs(now: datetime | None = None) -> dict:
     """When each schedule fires next (for the dashboard)."""
     now = now or datetime.now()
     s, out = settings(), {}
-    d = s["daily_review"]
-    if d["on"]:
-        t = _at(now, d["time"])
-        out["daily_review"] = (t if t > now else t + timedelta(days=1)).isoformat(timespec="minutes")
     for job in _weekly_jobs():
         g = s[job]
         if g["on"]:
@@ -97,12 +92,6 @@ def due(now: datetime | None = None) -> list[str]:
     """Which jobs should start right now."""
     now = now or datetime.now()
     s, jobs = settings(), []
-
-    d = s["daily_review"]
-    if d["on"] and now >= _at(now, d["time"]):
-        last = _last_started(review.REVIEW.name)
-        if not last or last.date() < now.date():
-            jobs.append("daily_review")
 
     for job, (match, _) in _weekly_jobs().items():
         g = s[job]
@@ -126,7 +115,7 @@ def _plan_nearly_used() -> bool:
 def keep_running(manager, every: float = 60) -> None:
     """Background: check once a minute and start whatever is due."""
     from .manager import TooManyRuns
-    configs = {"daily_review": review.config, **{j: start for j, (_, start) in _weekly_jobs().items()}}
+    configs = {j: start for j, (_, start) in _weekly_jobs().items()}
 
     def loop():
         time.sleep(20)  # let the server finish starting

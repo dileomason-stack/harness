@@ -458,13 +458,6 @@ def _save_ask_chat(meta: dict) -> None:
 manager.on_finish.append(_save_ask_chat)
 
 
-# ---------- Daily review ----------
-
-from . import review  # noqa: E402
-
-manager.on_finish.append(review.save)
-
-
 # ---------- Safe editing: changes on branches ----------
 
 from . import changes  # noqa: E402
@@ -719,25 +712,7 @@ def brain_learn():
     return {"run_id": live.run_id}
 
 
-@app.post("/api/review")
-def run_review():
-    try:
-        live = manager.start(review.config())
-    except TooManyRuns as e:
-        raise HTTPException(429, str(e))
-    return {"run_id": live.run_id}
-
-
-@app.get("/api/review")
-def get_review():
-    data = review.latest()
-    last = data.get("last_run")
-    if last:
-        live = manager.runs.get(last["run_id"])
-        data["running"] = bool(live and not live.done)
-    return data
-
-# ---------- Schedules: daily review each morning, gardener weekly ----------
+# ---------- Schedules: gardener and house hunter weekly ----------
 
 from . import schedule  # noqa: E402
 
@@ -1064,9 +1039,6 @@ def _execute(p: command.Plan) -> dict:
     if a == "release_check":
         r = release_check(ReleaseRequest(project=p.project))
         return {"go": "agents", "agent": "release_check", "message": "Release check started. A few minutes."} | r
-    if a == "daily_review":
-        r = run_review()
-        return {"go": "home", "message": "Writing today's review."} | r
     if a == "learn":
         r = brain_learn()
         return {"go": "agents", "agent": "gardener", "message": "Brain gardener is reading the last 7 days."} | r
@@ -1177,8 +1149,6 @@ def agents_list():
 def agents_run(agent_id: str, req: AgentRun):
     """Run one agent from its card."""
     try:
-        if agent_id == "daily_review":
-            return run_review()
         if agent_id == "gardener":
             return brain_learn()
         if agent_id == "showcase":

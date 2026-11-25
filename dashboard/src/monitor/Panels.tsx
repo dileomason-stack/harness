@@ -1,11 +1,7 @@
 // The Monitor's practical panels: what needs you, your projects, sessions & agents, tokens, recent activity.
 import { Activity, BellRing, FolderGit2, Gauge, GitBranch, Radio, RefreshCw, SquareTerminal } from 'lucide-react'
-import type { ReactNode } from 'react'
-import { useEffect as useEffectR, useState as useStateR } from 'react'
-import { Loader2 as Spin, Newspaper, Play as PlayIcon } from 'lucide-react'
-import { Markdown } from '../components/bits'
+import { useState as useStateR, type ReactNode } from 'react'
 import { PlanBar } from './QueuePage'
-import { ScheduleLine } from './ScheduleLine'
 import { fmtTokens, timeAgo } from '../format'
 import { ACTION_COLOR, actorColor } from './colors'
 import type { Actor, Alert, Overview, ProjectRow } from './types'
@@ -245,54 +241,6 @@ export function LanesPanel({ lanes, actors }: { lanes: Overview['lanes']; actors
           </div>
         </div>
       )}
-    </Panel>
-  )
-}
-
-// ---- Daily review ----
-
-interface ReviewState { date: string; note: string | null; content: string | null; running?: boolean; last_run?: { tokens_used?: number } | null }
-
-function topSection(md: string): string {
-  const m = md.match(/##[^\n]*Top 3[^\n]*\n([\s\S]*?)(?=\n## |$)/i)
-  return (m ? m[1] : md.split('\n').slice(0, 8).join('\n')).trim()
-}
-
-export function ReviewPanel({ onOpenNote }: { onOpenNote: (note: string) => void }) {
-  const [state, setState] = useStateR<ReviewState | null>(null)
-  const [error, setError] = useStateR<string | null>(null)
-  const load = () => fetch('/api/review').then((r) => r.json()).then(setState).catch(() => {})
-  useEffectR(() => { load(); const id = setInterval(load, 4000); return () => clearInterval(id) }, [])
-
-  async function run() {
-    setError(null)
-    const res = await fetch('/api/review', { method: 'POST' })
-    if (!res.ok) setError((await res.json().catch(() => ({}))).detail ?? 'Could not start the review')
-    load()
-  }
-
-  const running = state?.running
-  return (
-    <Panel title="Daily review" icon={<Newspaper className="size-3" />}
-      right={state?.content ? 'today' : undefined}>
-      {running ? (
-        <div className="flex items-center gap-2 text-xs text-dim"><Spin className="size-3.5 animate-spin text-cyan" /> Writing today's review… (projects, sessions, Gmail)</div>
-      ) : state?.content ? (
-        <>
-          <div className="text-bright [&_.md]:text-[12px]"><Markdown text={topSection(state.content)} /></div>
-          <div className="mt-2 flex items-center gap-2">
-            <button onClick={() => state.note && onOpenNote(state.note)} className="rounded border border-cyan/40 px-2 py-0.5 font-mono text-[10px] text-cyan hover:bg-cyan/10">Read full review</button>
-            <button onClick={run} className="flex items-center gap-1 rounded border border-line px-2 py-0.5 font-mono text-[10px] text-dim hover:text-bright"><PlayIcon className="size-3" />Run again</button>
-            {state.last_run?.tokens_used != null && <span className="ml-auto font-mono text-[9px] text-dim/70">{fmtTokens(state.last_run.tokens_used)} tok</span>}
-          </div>
-        </>
-      ) : (
-        <button onClick={run} className="flex w-full items-center justify-center gap-2 rounded-lg border border-cyan/40 py-2 text-xs font-semibold text-cyan hover:bg-cyan/10">
-          <PlayIcon className="size-3.5" /> Run today's review
-        </button>
-      )}
-      {error && <p className="mt-1.5 text-[11px] text-[#ff6b6b]">{error}</p>}
-      <ScheduleLine job="daily_review" />
     </Panel>
   )
 }

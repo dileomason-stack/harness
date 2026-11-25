@@ -24,7 +24,7 @@ const post = (url: string, body?: unknown) =>
   fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) })
 
 function loadOpen(): string {
-  try { return localStorage.getItem('agentOpen') || 'daily_review' } catch { return 'daily_review' }
+  try { return localStorage.getItem('agentOpen') || 'bug_hunter' } catch { return 'bug_hunter' }
 }
 
 // ---------- left: the list ----------
@@ -94,7 +94,7 @@ function RunForm({ card, onStarted }: { card: Card; onStarted: () => void }) {
   }
 
   if (card.id === 'later' || card.id === 'showcase' || card.id === 'code_change') return null  // these have their own forms below
-  const label = card.id === 'showcase' ? 'Find things worth posting' : card.id === 'daily_review' ? "Write today's review" : card.id === 'house_hunter' ? 'Search listings' : 'Run'
+  const label = card.id === 'showcase' ? 'Find things worth posting' : card.id === 'house_hunter' ? 'Search listings' : 'Run'
   if (!card.needs) {  // nothing to fill in: just the button
     return (
       <div className="flex items-center gap-3">
@@ -247,7 +247,7 @@ function Detail({ card, refresh, onNavigate }: { card: Card; refresh: () => void
     : card.id === 'later' ? <QueuePage bare onNavigate={onNavigate} />
     : null
   const empty = {
-    daily_review: 'No reviews yet.', release_check: 'No release checks yet. Pick a project and run one before your next App Store update.',
+    release_check: 'No release checks yet. Pick a project and run one before your next App Store update.',
     bug_hunter: 'No bug hunts yet. Pick a project and run one.', application: 'No applications yet. Paste a posting above.',
     house_hunter: 'No searches yet. Check your wishlist above and press Search listings.',
   }[card.id] ?? ''
@@ -260,7 +260,6 @@ function Detail({ card, refresh, onNavigate }: { card: Card; refresh: () => void
           {card.last && <span className="ml-auto flex items-center gap-1 text-[12px] text-dim"><Clock className="size-3" />last ran {timeAgo(card.last.at)}{card.last.status !== 'done' && card.last.status !== 'running' ? ` (${card.last.status})` : ''}</span>}
         </div>
         <p className="mt-1 max-w-[720px] text-[13.5px] text-dim">{card.what}</p>
-        {card.id === 'daily_review' && <div className="mt-1"><ScheduleLine job="daily_review" /></div>}
         {card.id === 'gardener' && <div className="mt-1"><ScheduleLine job="gardener" /></div>}
         {card.id === 'house_hunter' && <div className="mt-1"><ScheduleLine job="house_hunter" /></div>}
       </header>

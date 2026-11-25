@@ -19,7 +19,7 @@ import re
 import subprocess
 from datetime import date
 
-from . import brain, changes, endweek, gardener, review, schedule, showcase
+from . import brain, changes, endweek, gardener, schedule, showcase
 from .config import BRAIN_DIR
 from .projects import ASK, get_project
 from .runner import RunConfig, list_runs
@@ -335,8 +335,6 @@ def save(meta: dict) -> str | None:
 # ---------- the Agents tab: every agent as a card ----------
 
 AGENTS = [
-    {"id": "daily_review", "name": "Daily review", "model": "Haiku", "needs": None,
-     "what": "A morning brief: your top 3 for today, where each project stands, and emails that need you."},
     {"id": "bug_hunter", "name": "Bug hunter", "model": "Sonnet", "needs": "project",
      "what": "Reads a project's latest changes and lists likely bugs before your users find them. Read-only."},
     {"id": "application", "name": "Application helper", "model": "Sonnet", "needs": "posting",
@@ -379,11 +377,7 @@ def cards(manager) -> list[dict]:
     for a in AGENTS:
         c = dict(a, schedule="", waiting=0, waiting_label="", reports=[], last=None)
         i = a["id"]
-        if i == "daily_review":
-            c["last"] = _last_run(lambda m: m.get("project") == review.REVIEW.name)
-            c["schedule"] = f"Every day at {sched['daily_review']['time']}" if sched["daily_review"]["on"] else "Off"
-            c["reports"] = _reports("daily")
-        elif i == "gardener":
+        if i == "gardener":
             c["last"] = _last_run(lambda m: m.get("project") == gardener.GARDENER.name)
             g = sched["gardener"]
             c["schedule"] = f"Every {g['day'].capitalize()} at {g['time']}" if g["on"] else "Off"

@@ -6,8 +6,8 @@ import type { Page, Tab } from './TopBar'
 import type { Overview } from './types'
 
 const ITEMS: { id: Tab; label: string; icon: typeof Brain }[] = [
-  { id: 'home', label: 'Home', icon: LayoutGrid },
   { id: 'code', label: 'Code', icon: SquareTerminal },
+  { id: 'home', label: 'Home', icon: LayoutGrid },
   { id: 'houses', label: 'Houses', icon: House },
   { id: 'ask', label: 'Ask', icon: MessageSquare },
   { id: 'agents', label: 'Agents', icon: Bot },

@@ -1,25 +1,17 @@
 // Home: only what you need right now. What needs you, today's top 3, your to-do list, plan usage.
 // Everything else lives on the Agents tab; the 3D map is one click away ("Show map").
-import { ArrowRight, Check, Loader2, Network, Play, Plus, RefreshCw, SquareTerminal } from 'lucide-react'
+import { Check, Loader2, Network, Plus, RefreshCw, SquareTerminal } from 'lucide-react'
 import { useState } from 'react'
 import { usePolling } from '../api'
-import { Markdown } from '../components/bits'
 import { greeting, timeAgo } from '../format'
 import { openAgent, TopBar, type Page } from './TopBar'
 import type { Alert, Overview } from './types'
 
 interface Todo { id: number; done: boolean; text: string; added: string; files: string[] }
-interface Review { content?: string; note?: string; running?: boolean }
 
 const json = <T,>(url: string) => () => fetch(url).then((r) => r.json() as Promise<T>)
 const post = (url: string, body?: unknown) =>
   fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) })
-
-// The review's "Top 3 today" section only.
-function topThree(md: string): string {
-  const m = md.match(/##\s*Top 3[^\n]*\n([\s\S]*?)(\n##\s|$)/i)
-  return (m ? m[1] : md).trim()
-}
 
 // Plain-English labels and colors for each kind of thing that needs you.
 const KIND: Record<string, { label: string; tone: string }> = {
@@ -70,28 +62,6 @@ function NeedsYou({ items, onNavigate, toast }: { items: Alert[]; onNavigate: (p
         )
       })}
     </div>
-  )
-}
-
-function Today({ onNavigate }: { onNavigate: (p: Page) => void }) {
-  const [review, refresh] = usePolling(json<Review>('/api/review'), 5000)
-  return (
-    <section className="rounded-xl border border-line bg-panel/60 p-4">
-      <div className="mb-2 flex items-center">
-        <h2 className="text-[13px] font-semibold text-bright">Today's top 3</h2>
-        <span className="ml-2 text-[11px] text-dim">from your daily review</span>
-      </div>
-      {review?.running ? (
-        <p className="flex items-center gap-2 text-sm text-dim"><Loader2 className="size-4 animate-spin text-cyan" />Writing today's review…</p>
-      ) : review?.content ? (
-        <>
-          <div className="text-bright [&_.md]:text-[13.5px] [&_.md]:leading-relaxed"><Markdown text={topThree(review.content)} /></div>
-          <button onClick={() => openAgent('daily_review', onNavigate)} className="mt-3 flex items-center gap-1 text-[12px] text-cyan hover:underline">Read the full review<ArrowRight className="size-3" /></button>
-        </>
-      ) : (
-        <button onClick={() => post('/api/review').then(refresh)} className="flex items-center gap-2 rounded-lg border border-cyan/40 px-3 py-2 text-sm text-cyan hover:bg-cyan/10"><Play className="size-4" />Write today's review</button>
-      )}
-    </section>
   )
 }
 
@@ -198,7 +168,6 @@ export function HomePage({ onNavigate }: { onNavigate: (p: Page) => void }) {
               {overview && <RunningNow overview={overview} />}
             </div>
             <div className="space-y-5">
-              <Today onNavigate={onNavigate} />
               <Todos />
               {overview && <Usage plan={overview.plan} />}
             </div>

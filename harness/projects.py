@@ -37,9 +37,6 @@ def get_project(name: str) -> Project:
     if name.lower() == "showcase":
         from .showcase import SHOWCASE
         return SHOWCASE
-    if name.lower() == "daily review":
-        from .review import REVIEW
-        return REVIEW
     projects = discover_projects()
     wanted = name.lower()
     exact = [p for p in projects if p.name.lower() == wanted]
