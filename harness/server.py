@@ -1209,6 +1209,43 @@ def agents_run(agent_id: str, req: AgentRun):
         raise HTTPException(429, str(e))
 
 
+# ---------- Houses (from the House hunter) ----------
+
+from fastapi.responses import Response  # noqa: E402
+
+from . import houses  # noqa: E402
+
+
+class HouseUpdate(BaseModel):
+    status: str | None = None
+    note: str | None = Field(None, max_length=1000)
+
+
+@app.get("/api/houses")
+def houses_list():
+    return {"houses": houses.listing(), "statuses": houses.STATUSES}
+
+
+@app.post("/api/houses/{hid}")
+def houses_update(hid: str, req: HouseUpdate):
+    try:
+        return houses.update(hid, req.status, req.note)
+    except KeyError:
+        raise HTTPException(404, "No such house.")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/houses/{hid}/showing.ics")
+def houses_ics(hid: str):
+    try:
+        body = houses.ics(hid)
+    except (StopIteration, ValueError) as e:
+        raise HTTPException(404, str(e) or "No such house.")
+    return Response(body, media_type="text/calendar",
+                    headers={"Content-Disposition": f'attachment; filename="showing-{hid}.ics"'})
+
+
 # ---------- Phone pings (web push) ----------
 
 from . import push  # noqa: E402

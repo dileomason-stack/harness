@@ -59,6 +59,8 @@ export interface Alert {
   queue?: boolean // the end-of-week offer
   showcase?: string // a project worth posting about
   handoff?: string
+  house?: string // a house id, or 'list'
+  phone?: string
 }
 
 export interface ProjectRow {

@@ -32,6 +32,8 @@ const KIND: Record<string, { label: string; tone: string }> = {
   'NOT POSTED YET': { label: 'Worth posting about', tone: 'text-[#ffb020]' },
   'USE IT OR LOSE IT': { label: 'Weekly usage about to reset', tone: 'text-[#ffb020]' },
   'AT LIMIT': { label: 'Plan limit reached', tone: 'text-[#ff6b6b]' },
+  'HOUSE SHOWING': { label: 'House showing', tone: 'text-[#ffb020]' },
+  'NEW HOUSES': { label: 'New houses', tone: 'text-cyan' },
 }
 
 function Button({ onClick, children, tone = 'cyan' }: { onClick: () => void; children: React.ReactNode; tone?: 'cyan' | 'orange' }) {
@@ -61,6 +63,8 @@ function NeedsYou({ items, onNavigate, toast }: { items: Alert[]; onNavigate: (p
             {a.change && <Button onClick={() => { try { localStorage.setItem('changeOpen', a.change!) } catch { /* ignore */ } openAgent('code_change', onNavigate) }}>Review</Button>}
             {a.queue && <Button onClick={() => openAgent('later', onNavigate)}>See queue</Button>}
             {a.showcase && <Button onClick={() => openAgent('showcase', onNavigate)}>Draft a post</Button>}
+            {a.phone && <a href={'tel:' + a.phone.replace(/[^\d+]/g, '')} className="flex shrink-0 items-center gap-1.5 rounded-lg border border-[#4ade80]/50 px-3 py-1.5 text-[12px] font-medium text-[#4ade80]">Call {a.phone}</a>}
+            {a.house && <Button onClick={() => openAgent('house_hunter', onNavigate)}>See houses</Button>}
             {a.title === 'CHAT REPLIED' && <Button onClick={() => onNavigate('ask')}>Read it</Button>}
           </div>
         )

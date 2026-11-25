@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { usePolling } from '../api'
 import { Markdown } from '../components/bits'
 import { timeAgo } from '../format'
+import { HousesView } from './HousesView'
 import { PhonePings } from './PhonePings'
 import type { Overview } from './types'
 
@@ -55,6 +56,12 @@ function Reply({ threadId }: { threadId: string }) {
 }
 
 export function PhonePage({ onDesktop }: { onDesktop: () => void }) {
+  // A ping about houses opens /#houses: jump to that section once it has loaded.
+  useEffect(() => {
+    if (location.hash !== '#houses') return
+    const t = setTimeout(() => document.getElementById('houses')?.scrollIntoView({ behavior: 'smooth' }), 800)
+    return () => clearTimeout(t)
+  }, [])
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [shown, setShown] = useState<Shown>(null)
@@ -201,6 +208,7 @@ export function PhonePage({ onDesktop }: { onDesktop: () => void }) {
             <li key={i} className="rounded-xl bg-white/[0.03] px-3 py-2.5">
               <div className="flex font-mono text-[10px] text-[#fb923c]">{a.title}<span className="ml-auto text-dim">{timeAgo(a.ts)}</span></div>
               <div className="mt-0.5 text-[14px] text-bright">{a.subject}</div>
+              {a.phone && <a href={'tel:' + a.phone.replace(/[^\d+]/g, '')} className="mt-2 inline-block rounded-lg border border-[#4ade80]/50 px-3 py-1.5 text-xs text-[#4ade80]">Call {a.phone}</a>}
               {a.handoff && (
                 <button onClick={() => fetch(`/api/sessions/${a.handoff}/handoff`, { method: 'POST' })}
                   className="mt-2 rounded-lg border border-[#fb923c]/50 px-3 py-1.5 text-xs text-[#fb923c]">Hand off to a fresh chat</button>
@@ -208,6 +216,11 @@ export function PhonePage({ onDesktop }: { onDesktop: () => void }) {
             </li>
           ))}
         </ul>
+      </section>
+
+      <section className="mt-5">
+        <h2 className="mb-2 font-mono text-[11px] uppercase tracking-[0.2em] text-cyan">Houses</h2>
+        <HousesView compact />
       </section>
 
       {plan && (

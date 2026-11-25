@@ -14,6 +14,7 @@ waiting for you.
 """
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from datetime import date
@@ -249,7 +250,7 @@ Write markdown:
 (Cal West's posted showings, plus any others you found, ONLY for places on your list below: day, time, address.
 Showings are short and they don't wait for latecomers. "None posted for these yet" if so)
 ## Best matches
-(up to 10, best first, from all sources. Each: **address or cross streets**, beds/baths, price per month (and per person for 3-4 people),
+(up to 10, best first, from all sources. Each: **address or cross streets**, beds/baths, price per month and per person,
 about how far from Cal Poly and by bike in minutes, lease start date (must be summer), one line on why it's good or
 the catch, NEW if new, **Call: company, phone, email**, and the link)
 ## Close, but
@@ -258,47 +259,31 @@ the catch, NEW if new, **Call: company, phone, email**, and the link)
 (2-3 lines: what 3-bedroom houses near Cal Poly go for right now, and how fast they go)
 ## Next steps
 (2-3 concrete things to do this week: who to call first and what to ask)
-## Call list
-(a markdown table of every place above, with these exact columns:
-| Address | Rent | Lease starts | Who | Phone | Email | Link |)"""
+
+Then, at the very end, a JSON block for the dashboard (every place in Best matches and Close, but; real data only):
+```json
+{{"listings": [{{"address": "678 E Foothill Blvd", "beds": 3, "baths": 2, "rent": 4200, "lease_start": "2027-07-09",
+  "distance": "about 1.5 mi, 10 min bike", "who": "California West", "phone": "(805) 543-9119",
+  "email": "slo@california-west.com", "link": "https://...", "why": "one line: why it's good, or the catch",
+  "fit": "best", "showing": "2026-12-02T14:00"}}]}}
+```
+(fit is "best" or "close"; rent is the monthly total as a number; showing is the next posted showing as local
+date-time, or "" if none; phone/email "" if not found)"""
     return RunConfig(project=ASK, prompt=prompt, model="sonnet", max_turns=40, profile="ask",
                      token_budget=600_000, use_brain=False)
 
 
-CALL_LIST = BRAIN_DIR / "housing" / "call-list.md"
-CALL_HEADER = "| Address | Rent | Lease starts | Who | Phone | Email | Link | First seen |\n|---|---|---|---|---|---|---|---|"
-
-
-def _address_key(address: str) -> str:
-    """'678 E. Foothill Blvd' and '678 E Foothill Boulevard' are the same house."""
-    a = re.sub(r"[^a-z0-9# ]", " ", address.lower())
-    for long, short in (("street", "st"), ("boulevard", "blvd"), ("drive", "dr"), ("avenue", "ave"), ("lane", "ln"),
-                        ("road", "rd"), ("east", "e"), ("west", "w"), ("north", "n"), ("south", "s")):
-        a = re.sub(rf"\b{long}\b", short, a)
-    return " ".join(a.split())
-
-
-def _update_call_list(report: str) -> int:
-    """Keep one running phone list across searches: new places are added, known ones get fresh details."""
-    section = report.split("## Call list", 1)[1] if "## Call list" in report else ""
-    rows = [r for r in section.splitlines() if r.strip().startswith("|") and not re.match(r"^\|\s*(-|Address)", r.strip())]
-    if not rows:
-        return 0
-    known: dict[str, str] = {}
-    if CALL_LIST.exists():
-        for line in CALL_LIST.read_text().splitlines():
-            if line.startswith("|") and not re.match(r"^\|\s*(-|Address)", line):
-                known[_address_key(line.split("|")[1])] = line
-    for r in rows:
-        cells = [c.strip() for c in r.strip().strip("|").split("|")][:7]
-        cells += [""] * (7 - len(cells))
-        key = _address_key(cells[0])
-        first = known[key].rstrip(" |").rsplit("|", 1)[-1].strip() if key in known else f"{date.today():%b %d}"
-        known[key] = "| " + " | ".join(cells + [first]) + " |"
-    CALL_LIST.parent.mkdir(parents=True, exist_ok=True)
-    CALL_LIST.write_text("# Houses to call\n\nEvery place the House hunter has found, with who to call. "
-                         "Newest details win.\n\n" + CALL_HEADER + "\n" + "\n".join(known.values()) + "\n")
-    return len(rows)
+def _take_listings(report: str) -> str:
+    """Pull the JSON listings out of a house report into houses.json; return the report without them."""
+    from . import houses
+    blocks = list(re.finditer(r"```json\s*(\{.*?\})\s*```", report, re.S))
+    if not blocks:
+        return report
+    try:
+        houses.merge(json.loads(blocks[-1].group(1)).get("listings", []))
+    except (json.JSONDecodeError, AttributeError):
+        return report
+    return (report[:blocks[-1].start()] + report[blocks[-1].end():]).strip()
 
 
 # ---------- saving their reports to the brain ----------
@@ -319,7 +304,7 @@ def save(meta: dict) -> str | None:
         folder, name = BRAIN_DIR / "applications", f"{date.today().isoformat()}-{_slug(title)}"
     elif prompt.startswith(HOUSE_MARK):
         folder, name = BRAIN_DIR / "housing", f"{date.today().isoformat()}-search"
-        _update_call_list(result)
+        result = _take_listings(result)
     else:
         return None
     folder.mkdir(parents=True, exist_ok=True)
@@ -406,9 +391,10 @@ def cards(manager) -> list[dict]:
             c["reports"] = _reports("applications")
         elif i == "house_hunter":
             c["last"] = _last_run(lambda m: str(m.get("prompt", "")).startswith(HOUSE_MARK))
-            c["reports"] = ([{"path": str(CALL_LIST.relative_to(BRAIN_DIR)), "title": "Call list (every house so far)",
-                              "at": date.fromtimestamp(CALL_LIST.stat().st_mtime).isoformat()}] if CALL_LIST.exists() else []) \
-                + _reports("housing", "-search")
+            c["reports"] = _reports("housing", "-search")
+            from . import houses
+            c["waiting"] = len([h for h in houses.listing() if h.get("status") == "new"])
+            c["waiting_label"] = "new places to look at"
             h = sched["house_hunter"]
             c["schedule"] = f"Every {h['day'].capitalize()} at {h['time']}" if h["on"] else "Off"
             c["wishlist"] = wishlist()

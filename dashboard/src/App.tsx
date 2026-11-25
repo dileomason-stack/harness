@@ -1,5 +1,5 @@
 // The dashboard: 5 tabs (Home, Code, Ask, Agents, Brain), the 3D map (opened from Home), and a phone screen.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AgentsPage } from './monitor/AgentsPage'
 import { AskPage } from './monitor/AskPage'
 import { BrainPage } from './monitor/BrainPage'
@@ -16,6 +16,8 @@ export default function App() {
   const [view, setView] = useState<Page>('home')
   // Phones get their own one-thumb screen (unless you asked for the full dashboard).
   const [phone, setPhone] = useState(() => window.matchMedia('(max-width: 700px)').matches)
+  // A ping about houses opens /#houses: the House hunter here, or the Houses section on the phone.
+  useEffect(() => { if (!phone && location.hash === '#houses') { history.replaceState(null, '', '/'); openAgent('house_hunter', setView) } }, [phone])
 
   function navigate(p: Page) {
     if (OLD_PAGES[p]) return openAgent(OLD_PAGES[p], setView)

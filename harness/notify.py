@@ -66,7 +66,16 @@ def after_run(meta: dict) -> None:
     elif prompt.startswith("Application help: "):
         send("Application draft ready", "Agents → Application helper.")
     elif prompt.startswith("House hunt: "):
-        send("House hunt done", "New listings are on Agents → House hunter.")
+        from . import houses
+        send("House hunt done", houses.summary(), "/#houses")
+
+
+def house_reminders() -> None:
+    """Called every minute: a ping 2 hours before a showing you said you're going to."""
+    from . import houses
+    for h in houses.due_reminders():
+        when = h["showing"][11:16]
+        send(f"House showing at {when}", f"{h['address']} · be early, they don't wait · {h.get('phone', '')}".strip(" ·"), "/#houses")
 
 
 def watch_sessions(every: float = 5) -> None:

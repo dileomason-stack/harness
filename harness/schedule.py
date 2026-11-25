@@ -138,6 +138,11 @@ def keep_running(manager, every: float = 60) -> None:
             except Exception:
                 pass
             try:
+                from . import notify
+                notify.house_reminders()  # a ping 2 hours before a showing you're going to
+            except Exception:
+                pass
+            try:
                 jobs = due()
                 if jobs and not _plan_nearly_used():
                     for job in jobs:
