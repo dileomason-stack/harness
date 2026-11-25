@@ -1050,6 +1050,10 @@ def _execute(p: command.Plan) -> dict:
     if a == "apply":
         r = agents_run("application", AgentRun(text=p.text, files=p.files))
         return {"go": "agents", "agent": "application", "message": "Application helper is on it. About a minute."} | r
+    if a == "house_hunt":
+        extra = p.text.strip()  # new details add to the wishlist instead of replacing it
+        r = agents_run("house_hunter", AgentRun(text=agents.wishlist() + (f"\n- {extra}" if extra else "")))
+        return {"go": "agents", "agent": "house_hunter", "message": "House hunter is searching listings. A few minutes."} | r
     if a == "status":
         return {"text": _status_text()}
     if a == "open":
@@ -1153,6 +1157,8 @@ def agents_run(agent_id: str, req: AgentRun):
             if not req.text.strip() and not files:
                 raise HTTPException(400, "Paste the job posting, a link to it, or attach a screenshot.")
             cfg = agents.application_config(req.text, files)
+        elif agent_id == "house_hunter":
+            cfg = agents.house_config(req.text)
         else:
             raise HTTPException(404, "No such agent.")
     except ValueError as e:

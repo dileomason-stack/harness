@@ -13,7 +13,7 @@ import { TopBar, type Page } from './TopBar'
 
 interface Report { path: string; title: string; at: string }
 interface Card {
-  id: string; name: string; what: string; model: string; needs: null | 'project' | 'project+task' | 'posting'
+  id: string; name: string; what: string; model: string; needs: null | 'project' | 'project+task' | 'posting' | 'wishlist'; wishlist?: string
   schedule: string; next?: string; waiting: number; waiting_label: string; reports: Report[]
   last: { run_id: string; status: string; at: string; project: string } | null; running: boolean
 }
@@ -68,7 +68,7 @@ function ProjectPicker({ value, onChange }: { value: string; onChange: (p: strin
 
 function RunForm({ card, onStarted }: { card: Card; onStarted: () => void }) {
   const [project, setProject] = useState('')
-  const [text, setText] = useState('')
+  const [text, setText] = useState(card.wishlist ?? '')
   const [files, setFiles] = useState<{ path: string; name: string }[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -88,11 +88,12 @@ function RunForm({ card, onStarted }: { card: Card; onStarted: () => void }) {
     const body = await res.json().catch(() => ({}))
     setBusy(false)
     if (!res.ok) { setError(body.detail ?? 'Could not start it.'); return }
-    setText(''); setFiles([]); onStarted()
+    if (card.needs !== 'wishlist') setText('')
+    setFiles([]); onStarted()
   }
 
   if (card.id === 'later' || card.id === 'showcase' || card.id === 'code_change') return null  // these have their own forms below
-  const label = card.id === 'showcase' ? 'Find things worth posting' : card.id === 'daily_review' ? "Write today's review" : 'Run'
+  const label = card.id === 'showcase' ? 'Find things worth posting' : card.id === 'daily_review' ? "Write today's review" : card.id === 'house_hunter' ? 'Search listings' : 'Run'
   if (!card.needs) {  // nothing to fill in: just the button
     return (
       <div className="flex items-center gap-3">
@@ -122,6 +123,13 @@ function RunForm({ card, onStarted }: { card: Card; onStarted: () => void }) {
               ))}
             </div>
           )}
+        </>
+      )}
+      {card.needs === 'wishlist' && (
+        <>
+          <p className="mb-1.5 text-[12px] text-dim">Your wishlist. Edit it any time; it's remembered for next search.</p>
+          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={7}
+            className="mb-2 w-full resize-y rounded-lg border border-line bg-black/40 px-3 py-2 text-[13px] text-bright outline-none placeholder:text-dim/70 focus:border-cyan/50" />
         </>
       )}
       {card.needs === 'project+task' && (
@@ -223,6 +231,7 @@ function Detail({ card, refresh, onNavigate }: { card: Card; refresh: () => void
   const empty = {
     daily_review: 'No reviews yet.', release_check: 'No release checks yet. Pick a project and run one before your next App Store update.',
     bug_hunter: 'No bug hunts yet. Pick a project and run one.', application: 'No applications yet. Paste a posting above.',
+    house_hunter: 'No searches yet. Check your wishlist above and press Search listings.',
   }[card.id] ?? ''
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -236,7 +245,7 @@ function Detail({ card, refresh, onNavigate }: { card: Card; refresh: () => void
         {card.id === 'daily_review' && <div className="mt-1"><ScheduleLine job="daily_review" /></div>}
         {card.id === 'gardener' && <div className="mt-1"><ScheduleLine job="gardener" /></div>}
       </header>
-      <div className="mb-4 shrink-0"><RunForm card={card} onStarted={refresh} /></div>
+      <div className="mb-4 shrink-0"><RunForm key={card.id} card={card} onStarted={refresh} /></div>
       {card.running && (
         <p className="mb-4 flex shrink-0 items-center gap-2 text-[13px] text-cyan"><Loader2 className="size-4 animate-spin" />Working on it. The result shows up below when it's done.</p>
       )}

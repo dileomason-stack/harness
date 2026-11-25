@@ -9,6 +9,7 @@ The local model (free, private: nothing leaves the Mac just to decide) turns you
   release_check  check a project is ready to ship
   bug_hunt       look for bugs in a project's recent changes
   apply          help with a job application (posting text, link or screenshot)
+  house_hunt     search SLO rental listings against his wishlist
   daily_review   write today's review now
   learn          brain gardener: suggest what to remember from recent work
   note           save a note to the brain
@@ -31,9 +32,9 @@ from dataclasses import asdict, dataclass
 from . import providers
 from .projects import discover_projects
 
-ACTIONS = ["chat", "claude_code", "resume", "edit", "release_check", "bug_hunt", "apply", "daily_review", "learn",
+ACTIONS = ["chat", "claude_code", "resume", "edit", "release_check", "bug_hunt", "apply", "house_hunt", "daily_review", "learn",
            "note", "todo", "queue", "showcase", "status", "open"]
-NEEDS_OK = {"edit", "release_check", "learn", "showcase", "bug_hunt", "apply"}
+NEEDS_OK = {"edit", "release_check", "learn", "showcase", "bug_hunt", "apply", "house_hunt"}
 NEEDS_PROJECT = {"claude_code", "resume", "edit", "release_check", "bug_hunt", "queue"}
 PAGES = ["home", "ask", "agents", "brain"]
 
@@ -80,6 +81,7 @@ Actions:
 - edit: he asks the harness to make a change to a project's code or files FOR him ("have an agent...", "make a branch that...", "go change X"). project required. text = the task.
 - release_check: is a project ready to ship / release / submit to the App Store / TestFlight. project required.
 - bug_hunt: find bugs / check a project for bugs / what might be broken. project required.
+- house_hunt: find a house / rental / place to live, check listings. text = only NEW wishlist details he gave (else "").
 - apply: help with a job or internship application, a cover letter, tailoring his résumé to a posting. text = the posting text or link as-is.
 - daily_review: write or redo today's review / morning brief.
 - learn: update the brain / what should I remember / run the gardener.
@@ -109,6 +111,7 @@ EXAMPLES = [
     ("what should I post about this week", {"action": "showcase", "text": "what's worth posting this week"}),
     ("show me the brain", {"action": "open", "page": "brain"}),
     ("look for bugs in whenworks", {"action": "bug_hunt", "project": "whenworks"}),
+    ("find me houses near campus", {"action": "house_hunt", "text": ""}),
     ("help me apply to this: https://jobs.example.com/123 product intern", {"action": "apply", "text": "https://jobs.example.com/123 product intern"}),
     ("open claude code in the harness and look at the router", {"action": "claude_code", "project": "harness", "text": "look at the router"}),
     ("at the end of the week write tests for the harness", {"action": "queue", "project": "harness", "text": "write tests"}),
@@ -156,6 +159,7 @@ def _summary(p: Plan) -> str:
         "release_check": f"Release check on {p.project} (Sonnet, read-only)",
         "bug_hunt": f"Bug hunter reads {p.project}'s latest changes and lists likely bugs (Sonnet, read-only)",
         "apply": "Application helper: résumé bullets, cover letter and interview prep for this posting (Sonnet)",
+        "house_hunt": "House hunter searches SLO listings against your wishlist (Sonnet, web only)",
         "daily_review": "Write today's review now (Haiku)",
         "learn": "Brain gardener reads the last 7 days and suggests notes (Sonnet)",
         "note": f"Save a note to the brain: “{p.title}”",

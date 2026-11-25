@@ -2,6 +2,9 @@
 
   - Bug hunter (Sonnet, read-only): reads a project's recent changes and lists likely bugs before users
     find them. Saved to brain/reports/<date>-bugs-<project>.md.
+  - House hunter (Sonnet, web only): searches rental listings in San Luis Obispo that match his saved
+    wishlist (3+ bedrooms, walk/bike to Cal Poly), ranks them, and marks which are new since last time.
+    Saved to brain/housing/<date>-search.md; the wishlist lives in brain/housing/wishlist.md.
   - Application helper (Sonnet): give it a job posting (pasted text, a link, or a screenshot) and it
     writes résumé bullets, a short cover letter and interview prep from his real projects, with
     [placeholders] for anything it doesn't know. Saved to brain/applications/<date>-<company>.md.
@@ -22,6 +25,7 @@ from .runner import RunConfig, list_runs
 
 BUG_MARK = "Bug hunt for "
 APP_MARK = "Application help: "
+HOUSE_MARK = "House hunt: "
 
 
 # ---------- Bug hunter ----------
@@ -106,6 +110,74 @@ Write markdown:
                      token_budget=250_000, use_brain=True)
 
 
+# ---------- House hunter ----------
+
+WISHLIST = BRAIN_DIR / "housing" / "wishlist.md"
+DEFAULT_WISHLIST = """Renting a house in San Luis Obispo, CA, with friends.
+- At least 3 bedrooms
+- Walk or bike to Cal Poly: ideally under 2 miles from campus, on a reasonable bike route
+- Budget: [not set yet, total per month]
+- Move-in: [not set yet]
+- Nice to have: parking, laundry in unit, yard"""
+
+
+def wishlist() -> str:
+    return WISHLIST.read_text().strip() if WISHLIST.exists() else DEFAULT_WISHLIST
+
+
+def _seen_listings() -> list[str]:
+    """Listing links from earlier searches, so the new report can mark what's new."""
+    folder = WISHLIST.parent
+    links: list[str] = []
+    for p in sorted(folder.glob("*-search*.md"), reverse=True)[:6]:
+        links += re.findall(r"https?://[^\s)\]>]+", p.read_text())
+    return list(dict.fromkeys(links))[:80]
+
+
+def house_config(wish: str = "") -> RunConfig:
+    wish = wish.strip() or wishlist()
+    WISHLIST.parent.mkdir(parents=True, exist_ok=True)
+    WISHLIST.write_text(wish + "\n")  # what you typed last time is the form's starting point next time
+    seen = _seen_listings()
+    prompt = f"""{HOUSE_MARK}find houses for Mason in San Luis Obispo.
+
+=== WHAT HE WANTS ===
+{wish}
+
+=== HOW TO SEARCH ===
+Use WebSearch, then WebFetch the listing pages. Good places: Craigslist SLO housing, Zillow, Trulia, Redfin rentals,
+Apartments.com, HotPads, Rent.com, local property managers (e.g. Mid-State Properties, Patrick Smith Property Management,
+Farrell Smyth, Ralph Arthur Rentals, Rental Solutions SLO, Cal Poly's off-campus housing board). Some big sites block
+fetching: if a page won't load, use what the search result shows or move on; don't burn turns retrying.
+
+Distance: Cal Poly is at the north end of SLO (Grand Ave / Highland Dr entrances). Walk/bike-friendly areas include
+Alta Vista, Monterey Heights, the Foothill Blvd / Ferrini area, Cerro Romauldo, downtown and the Mill St / Murray St area.
+Farther but bikeable: Laguna Lake, south of downtown, Johnson Ave. Estimate miles to campus from the address or cross
+streets; say "about" and never invent an address.
+
+Only real, currently listed places you actually saw. Never make up a price, address or link. If the budget isn't set,
+show a range and note it.
+
+=== LISTINGS FROM EARLIER SEARCHES ===
+{chr(10).join(seen) or '(none: this is the first search)'}
+Mark anything not in that list as NEW.
+
+Write markdown:
+# House hunt · {date.today():%b %d}
+## Best matches
+(up to 8, best first. Each: **address or cross streets**, beds/baths, price per month (and per person for 3-4 people),
+about how far from Cal Poly and by bike in minutes, available date, one line on why it's good or the catch, NEW if new,
+and the link)
+## Close, but
+(up to 4 that miss one thing, e.g. 2 bedrooms + a den, or 3 miles out; say what they miss)
+## Market check
+(2-3 lines: what 3-bedroom houses near Cal Poly go for right now, and how fast they go)
+## Next steps
+(2-3 concrete things to do this week, like which ones to email first and what to ask)"""
+    return RunConfig(project=ASK, prompt=prompt, model="sonnet", max_turns=30, profile="ask",
+                     token_budget=400_000, use_brain=False)
+
+
 # ---------- saving their reports to the brain ----------
 
 def _slug(text: str) -> str:
@@ -122,6 +194,8 @@ def save(meta: dict) -> str | None:
     elif prompt.startswith(APP_MARK):
         title = result.splitlines()[0].lstrip("# ").replace("Application ·", "").strip()
         folder, name = BRAIN_DIR / "applications", f"{date.today().isoformat()}-{_slug(title)}"
+    elif prompt.startswith(HOUSE_MARK):
+        folder, name = BRAIN_DIR / "housing", f"{date.today().isoformat()}-search"
     else:
         return None
     folder.mkdir(parents=True, exist_ok=True)
@@ -141,6 +215,8 @@ AGENTS = [
      "what": "Reads a project's latest changes and lists likely bugs before your users find them. Read-only."},
     {"id": "application", "name": "Application helper", "model": "Sonnet", "needs": "posting",
      "what": "Paste a job posting, a link or a screenshot: résumé bullets, a cover letter and interview prep from your real projects."},
+    {"id": "house_hunter", "name": "House hunter", "model": "Sonnet", "needs": "wishlist",
+     "what": "Searches San Luis Obispo rentals that match your wishlist, ranks them by fit and distance to Cal Poly, and marks what's new since last time."},
     {"id": "showcase", "name": "Showcase", "model": "Sonnet", "needs": None,
      "what": "Drafts LinkedIn posts, LinkedIn entries, résumé bullets and website text about what you've built. Never posts for you."},
     {"id": "code_change", "name": "Code changer", "model": "Sonnet", "needs": "project+task",
@@ -204,6 +280,10 @@ def cards(manager) -> list[dict]:
         elif i == "application":
             c["last"] = _last_run(lambda m: str(m.get("prompt", "")).startswith(APP_MARK))
             c["reports"] = _reports("applications")
+        elif i == "house_hunter":
+            c["last"] = _last_run(lambda m: str(m.get("prompt", "")).startswith(HOUSE_MARK))
+            c["reports"] = _reports("housing", "-search")
+            c["wishlist"] = wishlist()
         elif i == "later":
             c["waiting"] = len([x for x in endweek.items() if x.get("status") == "queued"])
             c["waiting_label"] = "jobs saved"
