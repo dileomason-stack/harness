@@ -8,6 +8,7 @@ import { HomePage } from './monitor/HomePage'
 import { HousesPage } from './monitor/HousesPage'
 import { MonitorPage } from './monitor/MonitorPage'
 import { PhonePage } from './monitor/PhonePage'
+import { Sidebar } from './monitor/Sidebar'
 import { openAgent, type Page } from './monitor/TopBar'
 
 // Old page names (from links and the command bar) and which agent they now open.
@@ -26,11 +27,13 @@ export default function App() {
   }
 
   if (phone) return <PhonePage onDesktop={() => setPhone(false)} />
-  if (view === 'map') return <MonitorPage onNavigate={navigate} />
-  if (view === 'houses') return <HousesPage onNavigate={navigate} />
-  if (view === 'code') return <CodePage onNavigate={navigate} />
-  if (view === 'ask') return <AskPage onNavigate={navigate} />
-  if (view === 'agents') return <AgentsPage onNavigate={navigate} />
-  if (view === 'brain') return <BrainPage onNavigate={navigate} />
-  return <HomePage onNavigate={navigate} />
+  let page
+  if (view === 'map') page = <MonitorPage onNavigate={navigate} />
+  else if (view === 'houses') page = <HousesPage onNavigate={navigate} />
+  else if (view === 'code') page = <CodePage onNavigate={navigate} />
+  else if (view === 'ask') page = <AskPage onNavigate={navigate} />
+  else if (view === 'agents') page = <AgentsPage onNavigate={navigate} />
+  else if (view === 'brain') page = <BrainPage onNavigate={navigate} />
+  else page = <HomePage onNavigate={navigate} />
+  return <div className="flex h-full"><Sidebar view={view} onNavigate={navigate} /><div className="min-w-0 flex-1">{page}</div></div>
 }
