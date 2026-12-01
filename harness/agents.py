@@ -68,7 +68,15 @@ Write a short report in markdown:
 ## Worth testing by hand
 (2-4 quick things to try on the device/app to confirm, in plain steps)
 ## Looked fine
-(one line: what you checked that seemed OK)"""
+(one line: what you checked that seemed OK)
+
+Then, at the very end, a JSON block for the harness (it fixes the "clear" ones for Mason on a separate branch):
+```json
+{{"fixes": [{{"title": "short name", "where": "file:line", "fix": "the one-line fix", "kind": "clear"}}]}}
+```
+kind is "clear" only if the bug is certain (confidence high, or medium with one obvious fix that doesn't depend on
+what Mason intended). Use "ask" when the right fix depends on his intent (e.g. a number that may be deliberate) or
+is a judgment call. Skip "Worth testing by hand" items. Empty list if none."""
     return RunConfig(project=project, prompt=prompt, model="sonnet", max_turns=25, profile="read",
                      token_budget=350_000, use_brain=True)
 
@@ -206,6 +214,8 @@ def house_config(wish: str = "") -> RunConfig:
     WISHLIST.parent.mkdir(parents=True, exist_ok=True)
     WISHLIST.write_text(wish + "\n")  # what you typed last time is the form's starting point next time
     seen = _seen_listings()
+    from . import houses
+    passed = [h["address"] for h in houses.listing() if h.get("status") == "passed"]
     prompt = f"""{HOUSE_MARK}find houses for Mason in San Luis Obispo.
 
 === WHAT HE WANTS ===
@@ -260,6 +270,9 @@ show a range and note it.
 === LISTINGS FROM EARLIER SEARCHES ===
 {chr(10).join(seen) or '(none: this is the first search)'}
 Mark anything not in that list as NEW.
+
+=== MASON ALREADY SAID NO TO THESE (leave them out of the report and the JSON) ===
+{chr(10).join(passed) or '(none)'}
 
 Write markdown:
 # House hunt · {date.today():%b %d}
@@ -316,6 +329,9 @@ def save(meta: dict) -> str | None:
         return None
     if prompt.startswith(BUG_MARK):
         folder, name = BRAIN_DIR / "reports", f"{date.today().isoformat()}-bugs-{meta['project']}"
+        from . import autofix
+        result, fixes = autofix.take_fixes(result)
+        result += "\n\n" + autofix.report_section(fixes)
     elif prompt.startswith(APP_MARK):
         title = result.splitlines()[0].lstrip("# ").replace("Application ·", "").strip()
         folder, name = BRAIN_DIR / "applications", f"{date.today().isoformat()}-{_slug(title)}"

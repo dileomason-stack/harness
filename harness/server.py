@@ -485,6 +485,10 @@ def _save_review(meta: dict) -> None:
 
 manager.on_finish.append(_save_review)
 
+from . import autofix  # noqa: E402
+
+autofix.setup(manager, REVIEW_SCHEMA)  # after changes.finish and _save_review: it reads what they saved
+
 
 def _change_or_404(cid: str) -> dict:
     try:
@@ -1276,8 +1280,11 @@ def tabs_list(request: Request):
     out = []
     for t in terminals.listing():
         s = sessions.find(t["session_id"])
+        term = terminals.by_session(t["session_id"]) if (s and t["alive"]) else None
         out.append(t | {"status": s.status() if (s and t["alive"]) else ("closed" if not t["alive"] else "new"),
-                        "label": s.label if s else "", "context": s.context if s else 0})
+                        "label": s.label if s else "", "context": s.context if s else 0,
+                        "asking": bool(term and s.pending and terminals.asking(term)),
+                        "failed": bool(s and t["alive"] and s.failed)})
     return out
 
 
@@ -1402,7 +1409,8 @@ async def tabs_ws(ws: WebSocket, tid: str):
     t = terminals.tabs[tid]
     loop, q = asyncio.get_running_loop(), asyncio.Queue()
     t.listeners.add((loop, q))
-    await ws.send_bytes(bytes(t.buffer))
+    await ws.send_bytes(t.replay())
+    first = True
 
     async def pump():
         while True:
@@ -1415,7 +1423,12 @@ async def tabs_ws(ws: WebSocket, tid: str):
             if msg.get("type") == "input":
                 terminals.tabs[tid].write(str(msg.get("data", "")))
             elif msg.get("type") == "resize":
-                terminals.tabs[tid].resize(int(msg.get("cols", 120)), int(msg.get("rows", 32)))
+                tab, size = terminals.tabs[tid], (int(msg.get("cols", 120)), int(msg.get("rows", 32)))
+                same = tab.size == size
+                tab.resize(*size)
+                if first and same:  # same size: claude won't repaint by itself, and the replay may be stale
+                    await asyncio.to_thread(tab.redraw)
+                first = False
     except (WebSocketDisconnect, KeyError, RuntimeError):
         pass
     finally:

@@ -1,12 +1,13 @@
 // Shared by the sidebar (the list of chats) and the Code page (the terminals).
 import { useEffect, useState } from 'react'
 
-export interface Tab { id: string; project: string; title: string; session_id: string; alive: boolean; status: string; label: string; context: number }
+export interface Tab { id: string; project: string; title: string; session_id: string; alive: boolean; status: string; label: string; context: number; asking?: boolean; failed?: boolean }
 
 export const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 
 // One color per chat: green = Claude is working, yellow = your turn, red = too long (hand it off).
 export const LONG = 150_000
+export const TIRED = 100_000  // stick figure starts sweating
 export function state(t: Tab): { color: string; text: string; pulse?: boolean } {
   if (t.status === 'working') return { color: '#4ade80', text: 'Working', pulse: true }
   if (t.context >= LONG) return { color: '#ff5d5d', text: 'Getting long: hand it off' }

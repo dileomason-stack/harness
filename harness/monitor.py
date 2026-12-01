@@ -112,6 +112,43 @@ def _actor(meta: dict, titles: dict[str, str]) -> tuple[str, str, str]:
     return meta["run_id"], (prompt[:40] or f"agent · {meta['project']}"), "agent"
 
 
+AGENT_ROLE = [("Bug hunt for ", "bug hunt"), ("Application help: ", "job help"), ("House hunt: ", "house hunt"),
+              ("Release check for ", "release check"), ("Review this code change", "review"), ("Fix these bugs", "fix")]
+_names_cache: tuple[float, dict[str, str]] = (0.0, {})
+
+
+def short_names() -> dict[str, str]:
+    """Actor id -> a short name by project: "harness", "harness 2", "ask", "HoldThisThought bug hunt".
+    Open Code tabs come first, in tab order, so the map and log use the same names as the sidebar."""
+    global _names_cache
+    if time.time() - _names_cache[0] < 3:
+        return _names_cache[1]
+    from . import terminals  # here to avoid a circular import
+    names: dict[str, str] = {}
+    counts: dict[str, int] = {}
+
+    def nxt(base: str) -> str:
+        counts[base] = counts.get(base, 0) + 1
+        return base if counts[base] == 1 else f"{base} {counts[base]}"
+    for t in terminals.listing():
+        if t["alive"] and t["session_id"] not in names:
+            names[t["session_id"]] = nxt(t["project"])
+    for s in sessions.recent_sessions(hours=24, exclude=_harness_session_ids()):
+        if s.session_id not in names:
+            names[s.session_id] = nxt(sessions.main_project(s) or "home")
+    for meta in _recent_metas():
+        if meta.get("thread_id"):
+            if meta["thread_id"] not in names:
+                names[meta["thread_id"]] = nxt("ask")
+            continue
+        prompt = meta.get("prompt", "")
+        role = next((r for mark, r in AGENT_ROLE if prompt.startswith(mark)), "agent")
+        project = meta.get("project", "")
+        names[meta["run_id"]] = nxt(role if project.lower() in ("ask", "") else project if role == "agent" else f"{project} {role}")
+    _names_cache = (time.time(), names)
+    return names
+
+
 def _target(path: str | None, meta: dict) -> tuple[str, str]:
     """(display text, graph node id) for a touched path."""
     project, root = meta["project"], meta.get("project_path", "")
@@ -158,9 +195,11 @@ def activity(manager: RunManager, limit: int = 400) -> list[dict]:
 
     # Harness chats and agents
     titles = {t.thread_id: t.title for t in list_threads()}
+    names = short_names()
     for meta in _recent_metas():
         actor_id, label, actor_kind = _actor(meta, titles)
-        base = {"run_id": meta["run_id"], "actor": actor_id, "actor_label": label, "actor_kind": actor_kind,
+        base = {"run_id": meta["run_id"], "actor": actor_id, "actor_label": names.get(actor_id, label),
+                "actor_topic": label, "actor_kind": actor_kind,
                 "project": meta["project"]}
         for note in meta.get("brain_notes") or []:
             entries.append(base | {"id": f"{meta['run_id']}:load:{note}", "ts": meta["started_at"], "action": "LOAD",
@@ -182,7 +221,8 @@ def activity(manager: RunManager, limit: int = 400) -> list[dict]:
     cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
     for s in sessions.recent_sessions(hours=24, exclude=_harness_session_ids()):
         fallback = sessions.main_project(s)
-        base = {"run_id": s.session_id, "actor": s.session_id, "actor_label": s.label, "actor_kind": "session"}
+        base = {"run_id": s.session_id, "actor": s.session_id, "actor_label": names.get(s.session_id, s.label),
+                "actor_topic": s.label, "actor_kind": "session"}
         for e in s.entries:
             when = _ts(e["ts"])
             if when < cutoff:
@@ -247,6 +287,10 @@ def overview(manager: RunManager) -> dict:
             if key:
                 a[key] += 1
             a["last_action"] = f"{e['action']} {e['target']}"
+    names = short_names()
+    for a in actors.values():
+        a["topic"] = a["label"]
+        a["label"] = names.get(a["id"], a["label"])
     order = {"working": 0, "running": 0, "waiting": 1}
     actor_list = sorted(actors.values(), key=lambda a: a["last_at"], reverse=True)
     actor_list.sort(key=lambda a: order.get(a["status"], 2))
@@ -255,24 +299,24 @@ def overview(manager: RunManager) -> dict:
     needs = []
     for s in recent:
         if s.status() == "waiting" and s.last_turn_end and now - _ts(s.last_turn_end) < timedelta(hours=1):
-            needs.append({"level": "info", "title": "CLAUDE FINISHED", "subject": s.label,
-                          "detail": f"{sessions.main_project(s) or '~'} · you asked: {s.last_prompt[:80]}",
+            needs.append({"level": "info", "title": "CLAUDE FINISHED", "subject": names.get(s.session_id, s.label),
+                          "detail": f"you asked: {s.last_prompt[:80]}",
                           "ts": _ts(s.last_turn_end).isoformat(timespec="seconds"), "open": s.session_id})
     for s in recent:
         job = handoff.jobs.get(s.session_id, {})
         ts = datetime.fromtimestamp(s.mtime, timezone.utc).isoformat(timespec="seconds")
         if job.get("state") == "writing":
-            needs.append({"level": "info", "title": "HANDING OFF…", "subject": s.label, "ts": ts,
+            needs.append({"level": "info", "title": "HANDING OFF…", "subject": names.get(s.session_id, s.label), "ts": ts,
                           "detail": "Sonnet is writing the handoff note; a fresh chat opens when it's saved"})
         elif job.get("state") == "error" and time.time() - job["finished"] < 3600:
-            needs.append({"level": "error", "title": "HAND-OFF FAILED", "subject": s.label, "ts": ts,
+            needs.append({"level": "error", "title": "HAND-OFF FAILED", "subject": names.get(s.session_id, s.label), "ts": ts,
                           "detail": job["error"] + " · nothing was closed", "open": s.session_id,
                           "handoff": s.session_id})
         elif job.get("state") == "done":
             continue  # moved to a fresh chat
         elif (s.context >= sessions.CONTEXT_FRESH and s.status() != "working"
                 and now - datetime.fromtimestamp(s.mtime, timezone.utc) < timedelta(hours=6)):
-            needs.append({"level": "warn", "title": "TIME FOR A FRESH CHAT", "subject": s.label, "ts": ts,
+            needs.append({"level": "warn", "title": "TIME FOR A FRESH CHAT", "subject": names.get(s.session_id, s.label), "ts": ts,
                           "detail": f"re-reads {s.context // 1000}k tokens per message · Hand off moves you to a fresh chat",
                           "open": s.session_id, "handoff": s.session_id})
     for a in actor_list:

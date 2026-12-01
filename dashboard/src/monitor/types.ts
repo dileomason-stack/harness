@@ -21,6 +21,7 @@ export interface LogEntry {
   run_id: string
   actor: string
   actor_label: string
+  actor_topic?: string // what the chat is about (its full title)
   actor_kind: 'chat' | 'agent' | 'session'
   project: string
   action: Action
@@ -32,6 +33,7 @@ export interface LogEntry {
 export interface Actor {
   id: string
   label: string
+  topic?: string // what it's about (its full title)
   kind: 'chat' | 'agent' | 'session'
   project: string
   can_open: boolean

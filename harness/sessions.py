@@ -51,6 +51,8 @@ class Session:
     tokens_by_day: dict[str, int] = field(default_factory=dict)      # everything processed, incl. cache re-reads
     new_tokens_by_day: dict[str, int] = field(default_factory=dict)  # excluding cache re-reads
     context: int = 0                  # size of the conversation Claude re-reads on every message (latest)
+    pending: set[str] = field(default_factory=set)   # tool calls Claude asked for that haven't come back yet
+    failed: bool = False              # the latest tool call (or the API) came back with an error
     _seen_messages: set[str] = field(default_factory=set)
     mtime: float = 0.0
 
@@ -104,17 +106,28 @@ def _process(s: Session, e: dict) -> None:
         s.entrypoint = e.get("entrypoint") or s.entrypoint
         if e.get("isMeta"):
             return
-        text = _prompt_text((e.get("message") or {}).get("content"))
+        content = (e.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                s.pending.discard(block.get("tool_use_id", ""))
+                out = str(block.get("content", ""))
+                # You saying "no" to a permission prompt isn't a failure.
+                s.failed = bool(block.get("is_error")) and "doesn't want to proceed" not in out and "rejected" not in out
+        text = _prompt_text(content)
         if text:
             s.first_prompt = s.first_prompt or text[:200]
             s.last_prompt = text[:200]
             s.turn_ended = False
+            s.pending.clear()
+            s.failed = False
     elif kind == "assistant":
         s.cwd = e.get("cwd") or s.cwd
         s.branch = e.get("gitBranch") or s.branch
         msg = e.get("message") or {}
         s.model = msg.get("model") or s.model
         s.turn_ended = False
+        if e.get("isApiErrorMessage"):
+            s.failed = True
         mid = msg.get("id")
         if mid and mid not in s._seen_messages and ts:
             s._seen_messages.add(mid)
@@ -128,6 +141,7 @@ def _process(s: Session, e: dict) -> None:
                                                      "cache_read_input_tokens"))
         for block in msg.get("content") or []:
             if isinstance(block, dict) and block.get("type") == "tool_use":
+                s.pending.add(block.get("id", ""))
                 inp = block.get("input") or {}
                 detail = next((str(inp[k]) for k in ("file_path", "pattern", "command", "path", "url", "query")
                                if k in inp), block.get("name", ""))

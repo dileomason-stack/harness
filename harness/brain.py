@@ -57,6 +57,8 @@ import uuid as _uuid
 from datetime import datetime as _dt
 
 SUGGESTIONS_DIR = BRAIN_DIR / "_suggestions"
+# Low-risk folders where Claude Code's edits apply without approval (me.md, projects/ etc. still wait).
+AUTO_APPLY_FOLDERS = ("ideas/",)
 WIKI_LINK = _re.compile(r"\[\[([^\]|#]+)")
 
 
@@ -167,6 +169,9 @@ def suggest_edit(note: str, content: str, reason: str, mode: str = "append", sou
                   "source": source, "created_at": _dt.now().astimezone().isoformat(timespec="seconds"),
                   "status": "pending"}
     (SUGGESTIONS_DIR / f"{sid}.json").write_text(_json.dumps(suggestion, indent=2))
+    if source == "claude-code" and rel_of(path).startswith(AUTO_APPLY_FOLDERS):
+        resolve_suggestion(sid, approve=True)  # low-risk note: apply now, still logged in _suggestions
+        return {"status": "applied", "id": sid, "note": rel_of(path)}
     return {"status": "pending", "id": sid, "note": rel_of(path)}
 
 

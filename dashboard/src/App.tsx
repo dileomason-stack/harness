@@ -35,5 +35,5 @@ export default function App() {
   else if (view === 'agents') page = <AgentsPage onNavigate={navigate} />
   else if (view === 'brain') page = <BrainPage onNavigate={navigate} />
   else page = <HomePage onNavigate={navigate} />
-  return <div className="flex h-full"><Sidebar view={view} onNavigate={navigate} /><div className="min-w-0 flex-1">{page}</div></div>
+  return <div className="flex h-full overflow-hidden"><Sidebar view={view} onNavigate={navigate} /><div className="min-w-0 flex-1 overflow-clip">{page}</div></div>
 }

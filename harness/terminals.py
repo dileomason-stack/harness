@@ -14,6 +14,7 @@ import asyncio
 import fcntl
 import json
 import os
+import re
 import pty
 import shlex
 import signal
@@ -30,6 +31,10 @@ from .config import HARNESS_ROOT
 SAVED = HARNESS_ROOT / "workspace" / "terminals.json"
 SCROLLBACK = 400_000  # bytes of output kept per tab, replayed when you switch back to it
 _lock = threading.Lock()
+# Screen modes claude turns on/off (full-screen view, mouse, paste...). A window that connects later must get
+# them too, or the replayed output lands on the wrong screen and lines double up / overlap.
+MODE = re.compile(rb"\x1b\[\?([\d;]+)([hl])")
+CLEAR = b"\x1b[2J"
 
 
 class Term:
@@ -38,6 +43,7 @@ class Term:
         self.proc: subprocess.Popen | None = None
         self.fd: int | None = None
         self.buffer = bytearray()
+        self.modes: dict[bytes, bytes] = {}
         self.listeners: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue]] = set()
         self.started = time.time()
         self.size = (120, 32)
@@ -75,6 +81,9 @@ class Term:
             if not data:
                 break
             self.buffer += data
+            for m in MODE.finditer(data):
+                for n in m.group(1).split(b";"):
+                    self.modes[n] = m.group(2)
             if len(self.buffer) > SCROLLBACK:
                 del self.buffer[: len(self.buffer) - SCROLLBACK]
             self._broadcast(data)
@@ -97,10 +106,36 @@ class Term:
         if self.fd is not None:
             os.write(self.fd, data.encode())
 
+    def replay(self) -> bytes:
+        """What a newly connected window needs: the current screen modes, then output since the last full repaint."""
+        modes = sorted(self.modes.items(), key=lambda kv: kv[0] != b"1049")  # full-screen switch first
+        start = self.buffer.rfind(CLEAR)
+        return b"".join(b"\x1b[?" + n + v for n, v in modes) + bytes(self.buffer[max(start, 0):])
+
+    def redraw(self) -> None:
+        """Make claude repaint the whole screen (it does on any size change): nudge the width and back."""
+        if self.fd is None:
+            return
+        cols, rows = self.size
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols - 1, 0, 0))
+        self._winch()
+        time.sleep(0.05)
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        self._winch()
+
+    def _winch(self) -> None:
+        """Tell claude the size changed. The terminal doesn't do it here: claude runs in its own session."""
+        if self.alive:
+            try:
+                os.killpg(self.proc.pid, signal.SIGWINCH)
+            except ProcessLookupError:
+                pass
+
     def resize(self, cols: int, rows: int) -> None:
         self.size = (max(20, min(cols, 500)), max(5, min(rows, 200)))
         if self.fd is not None:
             fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", self.size[1], self.size[0], 0, 0))
+            self._winch()
 
     def stop(self) -> None:
         if self.alive:
@@ -132,6 +167,15 @@ def load() -> None:
             tabs[t.id] = t
     except (OSError, json.JSONDecodeError, KeyError):
         pass
+
+
+_ESC = re.compile(rb"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b.")
+
+
+def asking(t: "Term") -> bool:
+    """Claude Code is showing a 'Do you want to ...?' permission prompt at the bottom of the screen."""
+    tail = _ESC.sub(b" ", bytes(t.buffer[-4000:])).decode("utf-8", "ignore")
+    return re.search(r"Do\s*you\s*want\s*to", tail) is not None
 
 
 def listing() -> list[dict]:

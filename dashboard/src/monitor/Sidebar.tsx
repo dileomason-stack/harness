@@ -1,8 +1,10 @@
-// The left sidebar (Orca-style): one place to jump between tabs, with a live dot on each
-// (orange = needs you, green = Claude is working) so you don't have to open a tab to know.
+// The left sidebar (Orca-style): one place to jump between tabs. Each chat has a stick figure:
+// running = Claude is working, jumping + waving = it finished and you haven't looked yet.
 import { Bot, Brain, House, LayoutGrid, MessageSquare, Network, SquareTerminal } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { usePolling } from '../api'
-import { liveTabs, LOCAL, selectTab, state, useSelectedTab, type Tab as Chat } from './codeTabs'
+import { liveTabs, LOCAL, LONG, selectTab, state, TIRED, useSelectedTab, type Tab as Chat } from './codeTabs'
+import { StickFigure, type FigureMode } from './StickFigure'
 import type { Page, Tab } from './TopBar'
 import type { Overview } from './types'
 
@@ -16,6 +18,35 @@ const ITEMS: { id: Tab; label: string; icon: typeof Brain }[] = [
   { id: 'brain', label: 'Brain', icon: Brain },
 ]
 
+const SEEN_KEY = 'chatsToReview'
+const loadReview = (): string[] => { try { return JSON.parse(localStorage.getItem(SEEN_KEY) ?? '[]') } catch { return [] } }
+
+/** Chats that finished working while you weren't looking at them. Cleared when you open the chat. */
+function useToReview(list: Chat[], watching: string | null): string[] {
+  const [review, setReview] = useState<string[]>(loadReview)
+  const last = useRef<Record<string, string>>({})
+  useEffect(() => {
+    const done = list.filter((c) => last.current[c.id] === 'working' && c.status !== 'working' && c.id !== watching).map((c) => c.id)
+    last.current = Object.fromEntries(list.map((c) => [c.id, c.status]))
+    setReview((r) => {
+      const next = [...new Set([...r, ...done])].filter((id) => id !== watching && list.some((c) => c.id === id && c.status !== 'working'))
+      return next.length === r.length && next.every((id, i) => id === r[i]) ? r : next
+    })
+  }, [list, watching])
+  useEffect(() => { try { localStorage.setItem(SEEN_KEY, JSON.stringify(review)) } catch { /* ignore */ } }, [review])
+  return review
+}
+
+/** What the chat's stick figure should be doing, its color, and the hover text. Most urgent first. */
+function figure(c: Chat, toReview: boolean): { mode: FigureMode; color: string; tip: string } {
+  if (c.asking) return { mode: 'ask', color: '#fb8a3c', tip: 'Waiting for your permission' }
+  if (c.failed && c.status !== 'working') return { mode: 'fall', color: '#ff5d5d', tip: 'Something failed: take a look' }
+  if (c.status === 'working') return { mode: 'run', color: '#4ade80', tip: c.context >= TIRED ? 'Working (chat getting long)' : 'Working' }
+  if (toReview) return { mode: 'wave', color: '#ffb020', tip: 'Done: take a look' }
+  if (c.context >= LONG) return { mode: 'slump', color: '#ff5d5d', tip: 'Getting long: hand it off' }
+  return { mode: 'stand', color: '#8b9bb0', tip: state(c).text }
+}
+
 const TAB_OF: Partial<Record<Page, Tab>> = { monitor: 'home' }
 
 export function Sidebar({ view, onNavigate }: { view: Page; onNavigate: (p: Page) => void }) {
@@ -25,6 +56,7 @@ export function Sidebar({ view, onNavigate }: { view: Page; onNavigate: (p: Page
   const selected = useSelectedTab()
   const open = selected && list.some((c) => c.id === selected) ? selected : list[list.length - 1]?.id
   const active = TAB_OF[view] ?? view
+  const review = useToReview(list, active === 'code' ? open ?? null : null)
   const needs = overview?.needs_you ?? []
   const houses = needs.filter((n) => /house/i.test(n.title)).length
     const badge: Partial<Record<Tab, { n?: number }>> = {
@@ -50,12 +82,12 @@ export function Sidebar({ view, onNavigate }: { view: Page; onNavigate: (p: Page
               {b?.n ? <span className="rounded-full bg-[#fb8a3c] px-1.5 text-[10px] font-semibold text-black">{b.n}</span> : null}
             </button>
               {id === 'code' && list.map((c) => {
-                const st = state(c)
+                const f = figure(c, review.includes(c.id))
                 return (
-                  <button key={c.id} onClick={() => { selectTab(c.id); onNavigate('code') }} title={st.text}
+                  <button key={c.id} onClick={() => { selectTab(c.id); onNavigate('code') }} title={f.tip}
                     className={`ml-5 flex items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-[12.5px] transition ${
                       active === 'code' && open === c.id ? 'bg-white/[0.07] text-bright' : 'text-dim hover:bg-white/5 hover:text-bright'}`}>
-                    <span className={`size-2 shrink-0 rounded-full ${st.pulse ? 'animate-pulse' : ''}`} style={{ background: st.color }} />
+                    <StickFigure mode={f.mode} color={f.color} tired={f.mode === 'run' && c.context >= TIRED} />
                     <span className="truncate">{names[c.id]}</span>
                   </button>
                 )

@@ -73,10 +73,13 @@ def brain_save_session(project: str, title: str, summary: str) -> str:
 @server.tool()
 def brain_suggest_edit(note: str, content: str, reason: str, mode: str = "append") -> str:
     """Propose a change to a brain note. mode 'append' adds content to the end; 'replace' swaps the
-    whole note. Changes to existing notes wait for Mason's approval; a note that doesn't exist yet is created."""
+    whole note. Changes to existing notes wait for Mason's approval (except notes in ideas/,
+    which apply right away); a note that doesn't exist yet is created."""
     result = brain.suggest_edit(note, content, reason, mode)
     if result["status"] == "created":
         return f"Created new note brain/{result['note']}"
+    if result["status"] == "applied":
+        return f"Updated brain/{result['note']} (ideas/ notes don't need approval)."
     return f"Suggestion {result['id']} for brain/{result['note']} is waiting for Mason's approval in the harness."
 
 

@@ -51,6 +51,14 @@ def after_run(meta: dict) -> None:
     if status not in ("done", "error", "over_budget"):
         return
     prompt = str(meta.get("prompt", ""))
+    cid = meta.get("change_id") or meta.get("review_of")
+    if cid:  # the auto-fixer sends its own pings; skip the generic "ready to review" ones
+        try:
+            from . import changes
+            if changes.load(cid).get("auto"):
+                return
+        except Exception:
+            pass
     if project == "Daily review":
         send("Daily review ready", "Your Top 3 for today is on the Monitor.")
     elif project == "Brain gardener":

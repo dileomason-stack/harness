@@ -4,7 +4,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { FileDiff, History, Loader2, Plus, RefreshCw, SquareTerminal, X } from 'lucide-react'
+import { History, Loader2, Plus, RefreshCw, SquareTerminal, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { usePolling } from '../api'
 import { timeAgo } from '../format'
@@ -35,6 +35,7 @@ function TermView({ id, active }: { id: string; active: boolean }) {
     t.loadAddon(new WebLinksAddon((e, uri) => { if (e.metaKey) window.open(uri, '_blank') }))  // Cmd+click a link
     // Same keys as the real Terminal: Option+arrows jump words, Shift+Enter = new line in the prompt.
     t.options.macOptionIsMeta = true
+    t.options.macOptionClickForcesSelection = true  // Option+drag selects text even while claude uses the mouse
     t.attachCustomKeyEventHandler((e) => {
       if (e.type === 'keydown' && e.key === 'Enter' && e.shiftKey) { sock.current?.readyState === 1 && sock.current.send(JSON.stringify({ type: 'input', data: '\x1b\r' })); return false }
       return true
@@ -55,7 +56,9 @@ function TermView({ id, active }: { id: string; active: boolean }) {
     connect()
     const input = t.onData((data) => sock.current?.readyState === 1 && sock.current.send(JSON.stringify({ type: 'input', data })))
     const resize = t.onResize(({ cols, rows }) => sock.current?.readyState === 1 && sock.current.send(JSON.stringify({ type: 'resize', cols, rows })))
-    const ro = new ResizeObserver(() => { try { f.fit() } catch { /* not visible */ } })
+    // Wait until resizing settles: every size change makes claude repaint the whole screen.
+    let settle: number | undefined
+    const ro = new ResizeObserver(() => { clearTimeout(settle); settle = window.setTimeout(() => { try { f.fit() } catch { /* not visible */ } }, 120) })
     ro.observe(box.current!)
 
     // Drop a file / paste a screenshot: save it on the Mac, then type its path into the chat.
@@ -73,14 +76,26 @@ function TermView({ id, active }: { id: string; active: boolean }) {
     const onOver = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() }
     const onPaste = (e: ClipboardEvent) => { if (e.clipboardData?.files.length) { e.preventDefault(); e.stopPropagation(); void send([...e.clipboardData.files]) } }
     el.addEventListener('drop', onDrop); el.addEventListener('dragover', onOver); el.addEventListener('paste', onPaste, true)
-    return () => { el.removeEventListener('drop', onDrop); el.removeEventListener('dragover', onOver); el.removeEventListener('paste', onPaste, true); closed = true; clearTimeout(retry); ro.disconnect(); input.dispose(); resize.dispose(); sock.current?.close(); t.dispose() }
+    // Voice-to-text types into xterm's hidden text box; as it grows, the browser scrolls things sideways to keep the
+    // caret in view and the terminal slides off the left edge. Undo any such scroll (only the viewport may scroll, and only up/down).
+    const unscroll = (e: Event) => {
+      const n = e.target as HTMLElement
+      if (!(n instanceof HTMLElement)) return
+      if (n.scrollLeft) n.scrollLeft = 0
+      if (n.scrollTop && !n.classList.contains('xterm-viewport')) n.scrollTop = 0
+    }
+    const wrap = el.parentElement!
+    wrap.addEventListener('scroll', unscroll, true)
+    return () => { wrap.removeEventListener('scroll', unscroll, true); el.removeEventListener('drop', onDrop); el.removeEventListener('dragover', onOver); el.removeEventListener('paste', onPaste, true); closed = true; clearTimeout(retry); clearTimeout(settle); ro.disconnect(); input.dispose(); resize.dispose(); sock.current?.close(); t.dispose() }
   }, [id])
 
   useEffect(() => {
     if (active) { try { fit.current?.fit() } catch { /* */ } term.current?.focus() }
   }, [active])
 
-  return <div ref={box} className={`absolute inset-0 p-2 ${active ? '' : 'invisible'}`} />
+  // The padding is a separate wrapper: the fit code measures `box`, so `box` must have no padding of its own,
+  // or the terminal thinks it has more columns than fit and long lines are cut off / garbled.
+  return <div className={`absolute inset-0 overflow-clip ${active ? '' : 'invisible'}`}><div ref={box} className="absolute inset-2" /></div>
 }
 
 function NewTab({ onOpened, onClose }: { onOpened: (id: string) => void; onClose: () => void }) {
@@ -140,66 +155,14 @@ function NewTab({ onOpened, onClose }: { onOpened: (id: string) => void; onClose
   )
 }
 
-interface Change { path: string; status: string; patch: string }
-interface Diff { repo: boolean; branch: string; files: Change[] }
-
-// Orca-style review panel: every file this chat's project changed since the last commit.
-function ChangesPanel({ id, onClose }: { id: string; onClose: () => void }) {
-  const [diff] = usePolling(() => fetch(`/api/tabs/${id}/diff`).then((r) => r.json() as Promise<Diff>), 3000, [id])
-  const [open, setOpen] = useState<string | null>(null)
-  const files = diff?.files ?? []
-  const shown = files.find((f) => f.path === open) ?? files[0]
-  const tag = (st: string) => st === 'new' ? ['#4ade80', 'new'] : st === 'deleted' ? ['#ff5d5d', 'deleted'] : ['#ffb020', 'edited']
-  return (
-    <div className="flex w-[46%] min-w-[320px] shrink-0 flex-col border-l border-line bg-[#070b12]">
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-line px-3 text-[12px] text-dim">
-        <FileDiff className="size-3.5" /><span className="font-medium text-bright">Changes</span>
-        {diff?.branch && <span className="truncate">{diff.branch}</span>}
-        <button onClick={onClose} aria-label="Close" className="ml-auto hover:text-bright"><X className="size-4" /></button>
-      </div>
-      {!diff ? <div className="grid flex-1 place-items-center"><Loader2 className="size-4 animate-spin text-dim" /></div>
-        : !diff.repo ? <p className="p-4 text-[13px] text-dim">This project isn't a git folder, so there's nothing to compare.</p>
-        : files.length === 0 ? <p className="p-4 text-[13px] text-dim">No changes yet. Anything Claude edits shows up here.</p>
-        : (
-          <>
-            <ul className="max-h-[32%] shrink-0 overflow-y-auto border-b border-line py-1">
-              {files.map((f) => {
-                const [c, label] = tag(f.status)
-                return (
-                  <li key={f.path}>
-                    <button onClick={() => setOpen(f.path)} className={`flex w-full items-center gap-2 px-3 py-1 text-left text-[12px] hover:bg-white/[0.05] ${shown?.path === f.path ? 'bg-white/[0.06]' : ''}`}>
-                      <span className="size-1.5 shrink-0 rounded-full" style={{ background: c }} />
-                      <span className="truncate text-bright">{f.path}</span>
-                      <span className="ml-auto shrink-0 text-[10px]" style={{ color: c }}>{label}</span>
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-            <pre className="min-h-0 flex-1 overflow-auto p-0 text-[11.5px] leading-[1.5]">
-              {(shown?.patch || 'Binary or empty file.').split('\n').filter((l) => !/^(diff --git|index |new file|deleted file|similarity|rename )/.test(l)).map((l, i) => (
-                <div key={i} className="whitespace-pre px-3"
-                  style={l.startsWith('+') && !l.startsWith('+++') ? { background: 'rgba(74,222,128,0.12)', color: '#b6f2c9' }
-                    : l.startsWith('-') && !l.startsWith('---') ? { background: 'rgba(255,93,93,0.12)', color: '#ffc2c2' }
-                    : l.startsWith('@@') ? { color: '#22d3ee' } : l.startsWith('---') || l.startsWith('+++') ? { color: '#6b7a8c' } : { color: '#9fb0c3' }}>{l || ' '}</div>
-              ))}
-            </pre>
-          </>
-        )}
-    </div>
-  )
-}
-
 export function CodePage(_: { onNavigate: (p: Page) => void }) {
   const [tabs, refresh] = usePolling(() => (LOCAL ? fetch('/api/tabs').then((r) => r.json() as Promise<Tab[]>) : Promise.resolve([] as Tab[])), 2000)
   const active = useSelectedTab()
   const [adding, setAdding] = useState(false)
   const [handing, setHanding] = useState(false)
-  const [showChanges, setShowChanges] = useState(false)
   const [dismissed, setDismissed] = useState<string[]>([])
   const { list, names } = liveTabs(tabs)
   const current = list.find((t) => t.id === active) ?? list[list.length - 1] ?? null
-  const [count] = usePolling(() => (current ? fetch(`/api/tabs/${current.id}/diff`).then((r) => r.json() as Promise<Diff>) : Promise.resolve(null)), 5000, [current?.id])
 
   useEffect(() => { if (tabs && list.length === 0) setAdding(true) }, [tabs, list.length])
 
@@ -230,12 +193,11 @@ export function CodePage(_: { onNavigate: (p: Page) => void }) {
             )}
           </>
         ) : <span>Pick a chat on the left, or start one.</span>}
-        {current && <button onClick={() => setShowChanges((v) => !v)} className={`ml-auto flex items-center gap-1 rounded-md border px-2 py-1 hover:text-bright ${showChanges ? 'border-cyan/50 text-cyan' : 'border-line'}`}><FileDiff className="size-3.5" />Changes{count?.files.length ? <span className="rounded-full bg-[#ffb020] px-1.5 text-[10px] font-semibold text-black">{count.files.length}</span> : null}</button>}
-        <button onClick={() => setAdding((a) => !a)} className={`${current ? '' : 'ml-auto '}flex items-center gap-1 rounded-md border border-line px-2 py-1 hover:text-cyan`}><Plus className="size-3.5" />New chat</button>
+        <button onClick={() => setAdding((a) => !a)} className={`ml-auto flex items-center gap-1 rounded-md border border-line px-2 py-1 hover:text-cyan`}><Plus className="size-3.5" />New chat</button>
         {adding && <div className="absolute right-4 top-full z-30"><NewTab onOpened={(id) => { selectTab(id); setAdding(false); refresh() }} onClose={() => setAdding(false)} /></div>}
       </div>
       <div className="flex min-h-0 flex-1">
-      <div className="relative min-h-0 min-w-0 flex-1 bg-[#05080f]">
+      <div className="relative min-h-0 min-w-0 flex-1 overflow-clip bg-[#05080f]">
         {list.map((t) => <TermView key={t.id} id={t.id} active={current?.id === t.id} />)}
         {nudge && current && (
           <div className="absolute inset-x-0 bottom-0 z-10 flex items-center gap-3 border-t border-[#ff5d5d]/40 bg-[#1a0d10] px-4 py-2.5 text-[13px] text-bright">
@@ -254,7 +216,6 @@ export function CodePage(_: { onNavigate: (p: Page) => void }) {
           </div>
         )}
       </div>
-      {showChanges && current && <ChangesPanel id={current.id} onClose={() => setShowChanges(false)} />}
       </div>
     </div>
   )

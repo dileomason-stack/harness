@@ -1,7 +1,7 @@
 // Houses from the House hunter, as cards you can act on: Call / Email / Map / Listing, a status you set,
 // a note, and upcoming showings with "I'm going" (you get a ping 2 hours before) and Add to calendar.
 // Used on the Agents tab (House hunter) and on the phone screen.
-import { CalendarPlus, ExternalLink, Mail, MapPin, Phone } from 'lucide-react'
+import { CalendarPlus, ExternalLink, Mail, MapPin, Phone, RotateCcw, X } from 'lucide-react'
 import { useState } from 'react'
 import { usePolling } from '../api'
 
@@ -78,6 +78,17 @@ function Card({ h, onChange, people }: { h: House; onChange: () => void; people:
           className={`rounded-full border bg-black/40 px-2.5 py-1 text-[12px] outline-none ${STATUS_TONE[h.status] ?? 'border-line text-dim'}`}>
           {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
+        {h.status === 'passed' ? (
+          <button onClick={() => set({ status: 'new' })} title="Put it back in To do"
+            className="flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-[12px] text-dim hover:text-bright">
+            <RotateCcw className="size-3.5" />Bring back
+          </button>
+        ) : (
+          <button onClick={() => set({ status: 'passed' })} title="Hide it, stop pinging about it, and tell the House hunter to skip it"
+            className="flex items-center gap-1 rounded-full border border-line px-2.5 py-1 text-[12px] text-dim hover:border-[#ff6b6b]/50 hover:text-[#ff6b6b]">
+            <X className="size-3.5" />Not a fit
+          </button>
+        )}
       </div>
       {h.why && <p className="mt-2 text-[13px] text-bright/90">{h.why}</p>}
       {h.showing && !h.showing_passed && <p className="mt-1 text-[12.5px] text-[#ffb020]">Showing {when(h.showing)}</p>}

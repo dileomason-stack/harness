@@ -68,10 +68,23 @@ body {
 /* Terminal scrollbar hidden so the fit addon doesn't reserve a gap on the right */
 .monitor .xterm .xterm-viewport { scrollbar-width: none; }
 .monitor .xterm .xterm-viewport::-webkit-scrollbar { display: none; width: 0; }
+/* Dictation shows its text in xterm's composition box; let it wrap instead of running off to the right. */
+.monitor .xterm .composition-view { white-space: pre-wrap; word-break: break-word; max-width: min(60%, 640px); }
+.monitor .xterm .xterm-helper-textarea { width: 1px !important; height: 1px !important; white-space: nowrap; overflow: hidden; }
+.monitor .xterm, .monitor .xterm .xterm-screen { overflow: clip; }
 .brain-labels { position: absolute; inset: 0; pointer-events: none; }
 .brain-label { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.12em; text-shadow: 0 0 6px currentColor; white-space: nowrap; }
 .brain-label-project { opacity: 0.75; font-size: 9px; }
 .brain-label-actor { font-weight: 700; }
+.brain-tip { position: absolute; z-index: 5; max-width: 260px; pointer-events: none; border: 1px solid rgba(62,232,255,0.35); border-radius: 8px;
+  background: rgba(5,10,18,0.92); padding: 6px 9px; font-family: var(--font-mono); backdrop-filter: blur(4px); }
+.brain-tip-title { font-size: 11.5px; font-weight: 700; color: var(--color-bright); word-break: break-all; }
+.brain-tip-sub { margin-top: 2px; font-size: 10px; color: var(--color-dim); word-break: break-all; }
+.brain-tip-acts { margin-top: 5px; display: grid; gap: 2px; font-size: 10px; color: var(--color-bright); opacity: 0.9; }
+.brain-caption { font-family: var(--font-mono); font-size: 10px; font-weight: 600; white-space: nowrap; padding: 1px 6px; border-radius: 4px;
+  background: rgba(3,7,14,0.75); text-shadow: 0 0 6px currentColor; opacity: 0; pointer-events: none; }
+.brain-tip-why { margin-top: 4px; font-size: 10.5px; font-weight: 600; }
+.brain-tip-hint { margin-top: 4px; font-size: 9.5px; color: var(--color-cyan); }
 @keyframes fresh { from { background: rgba(62, 232, 255, 0.16); } to { background: transparent; } }
 .log-fresh { animation: fresh 2.5s ease-out; }
 
@@ -81,3 +94,75 @@ body {
 .monitor .md th, .monitor .md td { border-color: var(--color-line); }
 .monitor .md pre { background: #02050a; border: 1px solid var(--color-line); }
 .monitor .md h1, .monitor .md h2, .monitor .md h3 { color: var(--color-bright); }
+
+/* ---------- Stick figures on the sidebar chats (StickFigure.tsx) ---------- */
+.sf { position: relative; display: inline-block; width: 22px; height: 16px; flex-shrink: 0; overflow: visible; }
+.sf-body { position: absolute; left: 0; top: 0; width: 12px; height: 16px; overflow: visible; }
+.sf line { transform-box: view-box; }
+.sf .sf-arm-a, .sf .sf-arm-b { transform-origin: 6px 6.5px; }
+.sf .sf-leg-a, .sf .sf-leg-b { transform-origin: 6px 10px; }
+.sf .sf-arm-a { transform: rotate(25deg); }  .sf .sf-arm-b { transform: rotate(-25deg); }
+.sf .sf-leg-a { transform: rotate(18deg); }  .sf .sf-leg-b { transform: rotate(-18deg); }
+.sf-stand { opacity: 0.7; }
+
+/* Working: pace left and right across the little track, turning around at each end. */
+@keyframes sf-pace {
+  0% { transform: translateX(0) scaleX(1); } 48% { transform: translateX(10px) scaleX(1); }
+  50% { transform: translateX(10px) scaleX(-1); } 98% { transform: translateX(0) scaleX(-1); }
+  100% { transform: translateX(0) scaleX(1); }
+}
+/* One stride = --gait. Thigh swings at the hip, shin bends at the knee (kicks up behind, then reaches forward).
+   Arms swing opposite to the legs. Far-side ("b") limbs run half a stride behind. */
+@keyframes sf-thigh { 0%, 100% { transform: rotate(-35deg); } 50% { transform: rotate(30deg); } }
+@keyframes sf-shin {
+  0% { transform: rotate(5deg); } 30% { transform: rotate(20deg); } 55% { transform: rotate(50deg); }
+  75% { transform: rotate(95deg); } 90% { transform: rotate(30deg); } 100% { transform: rotate(5deg); }
+}
+@keyframes sf-arm { 0%, 100% { transform: rotate(35deg); } 50% { transform: rotate(-45deg); } }
+@keyframes sf-bob { 0%, 100% { translate: 0 0; } 50% { translate: 0 -1px; } }
+.sf g, .sf polyline { transform-box: view-box; }
+.sf-run { --gait: 0.5s; }
+.sf-run .sf-body { animation: sf-pace 2.4s linear infinite, sf-bob calc(var(--gait) / 2) ease-in-out infinite; }
+.sf-run .sf-lean { transform-origin: 6px 10px; transform: rotate(8deg); }
+.sf-run .sf-rleg { transform-origin: 6px 10px; animation: sf-thigh var(--gait) ease-in-out infinite; }
+.sf-run .sf-rshin { transform-origin: 6px 12.5px; animation: sf-shin var(--gait) linear infinite; }
+.sf-run .sf-rarm { transform-origin: 6px 6.5px; animation: sf-arm var(--gait) ease-in-out infinite; }
+.sf-run .sf-b, .sf-run .sf-b .sf-rshin { animation-delay: calc(var(--gait) / -2); }
+.sf-run .sf-b { opacity: 0.55; }
+
+/* Needs you: jump up and down, waving one arm. */
+@keyframes sf-jump { 0%, 100% { transform: translate(5px, 0); } 45% { transform: translate(5px, -4px); } }
+@keyframes sf-wave { 0%, 100% { transform: rotate(-20deg); } 50% { transform: rotate(25deg); } }
+@keyframes sf-kick { 0%, 100% { transform: rotate(10deg); } 45% { transform: rotate(28deg); } }
+@keyframes sf-kick-b { 0%, 100% { transform: rotate(-10deg); } 45% { transform: rotate(-28deg); } }
+.sf-wave .sf-body { animation: sf-jump 0.7s ease-in-out infinite; }
+.sf-wave .sf-wave-arm { transform-origin: 6px 6.5px; animation: sf-wave 0.35s ease-in-out infinite; }
+.sf-wave .sf-leg-a { animation: sf-kick 0.7s ease-in-out infinite; }
+.sf-wave .sf-leg-b { animation: sf-kick-b 0.7s ease-in-out infinite; }
+.sf-stand .sf-body { transform: translateX(5px); }
+
+/* Little marks next to the figure ("?" / "!"). */
+.sf-mark { position: absolute; left: 13px; top: -5px; font: 700 10px/1 ui-sans-serif, system-ui, sans-serif; }
+
+/* Waiting for your permission: stands with hands on hips, taps a foot, "?" pops up and down. */
+@keyframes sf-tap { 0%, 60%, 100% { transform: rotate(-18deg); } 75% { transform: rotate(-38deg); } }
+@keyframes sf-pop { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-2px) scale(1.15); } }
+.sf-ask .sf-body { transform: translateX(5px); }
+.sf-ask .sf-leg-b { animation: sf-tap 0.6s ease-in-out infinite; }
+.sf-ask .sf-q { animation: sf-pop 0.9s ease-in-out infinite; }
+
+/* Something failed: tipped over on its back, with a red "!" that shakes now and then. */
+@keyframes sf-shake { 0%, 80%, 100% { transform: rotate(0); } 85% { transform: rotate(-15deg); } 90% { transform: rotate(15deg); } 95% { transform: rotate(-8deg); } }
+@keyframes sf-twitch { 0%, 85%, 100% { transform: translate(5px, 3px) rotate(-90deg); } 90% { transform: translate(5px, 2px) rotate(-84deg); } }
+.sf-fall .sf-body { animation: sf-twitch 2.5s ease-in-out infinite; }
+.sf-fall .sf-bang { left: 15px; top: -4px; animation: sf-shake 2.5s ease-in-out infinite; }
+
+/* Chat getting long: runs slower and sweats. Too long: sits down, breathing heavily, still sweating. */
+@keyframes sf-drip { 0% { opacity: 0; transform: translateY(0); } 20% { opacity: 1; } 100% { opacity: 0; transform: translateY(4px); } }
+@keyframes sf-breathe { 0%, 100% { transform: translateX(5px) scaleY(1); } 50% { transform: translateX(5px) scaleY(0.93); } }
+.sf .sf-drop { animation: sf-drip 1.1s ease-in infinite; }
+.sf-run.sf-tired { --gait: 0.8s; }
+.sf-run.sf-tired .sf-body { animation: sf-pace 4s linear infinite, sf-bob calc(var(--gait) / 2) ease-in-out infinite; }
+.sf-slump .sf-body { transform-origin: 50% 100%; animation: sf-breathe 1.6s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) { .sf * { animation: none !important; } }

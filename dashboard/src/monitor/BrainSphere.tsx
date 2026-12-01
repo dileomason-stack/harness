@@ -19,6 +19,37 @@ export interface BrainHandle {
   fire: (entry: LogEntry) => void
 }
 
+/** Something you can hover and click on the map. */
+export interface Pick {
+  kind: 'project' | 'file' | 'note' | 'actor'
+  id: string
+  label: string
+  sub: string // second line of the hover card
+  project?: string
+  path?: string
+  actor?: Actor
+}
+interface PickAt extends Pick { pos: THREE.Vector3; radius: number }
+const VERB: Record<string, string> = { READ: 'read', SEARCH: 'searched', WRITE: 'edited', LOAD: 'loaded', RUN: 'ran', WEB: 'looked up', TOOL: 'used' }
+const shortTarget = (t: string) => { const s = t.split('  in ')[0]; const i = s.lastIndexOf('/'); return i > 0 && i < s.length - 1 ? s.slice(i + 1) : s }
+/** "harness edited Sidebar.tsx" */
+export function describe(e: LogEntry, withWho = true) {
+  const what = e.action === 'RUN' ? 'ran a command' : e.action === 'WEB' ? 'looked something up online'
+    : e.action === 'TOOL' ? `used ${e.tool.replace(/^mcp__\w+?__/, '').replace(/_/g, ' ')}` : `${VERB[e.action] ?? 'used'} ${shortTarget(e.target)}`
+  const text = `${withWho ? e.actor_label + ' ' : ''}${what}`
+  return text.length > 60 ? text.slice(0, 59) + '…' : text
+}
+function ago(ts: string) {
+  const m = Math.round((Date.now() - new Date(ts).getTime()) / 60000)
+  return m < 1 ? 'just now' : m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`
+}
+/** How a project should look on the map: red = something failed, orange = needs you, green = working, faded = quiet. */
+export interface Attention { level: 'error' | 'needs' | 'working' | 'quiet'; why: string[] }
+const ATTN_COLOR: Record<Attention['level'], string> = { error: '#ff5d5d', needs: '#fb8a3c', working: '#4ade80', quiet: '#7dd3fc' }
+const HINT: Record<Pick['kind'], string> = {
+  project: 'click to open its chat', file: 'click to open its project chat', note: 'click to read it in Brain', actor: 'click to open it',
+}
+
 const R = 10 // shell radius
 
 // Same layout every time: a seeded random number generator.
@@ -65,15 +96,24 @@ interface Effect {
   dispose: () => void
 }
 
-export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors: Actor[]; lowPower: boolean }>(
-  function BrainSphere({ graph, actors, lowPower }, ref) {
+export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors: Actor[]; lowPower: boolean; log?: LogEntry[]; attention?: Record<string, Attention>; onPick?: (p: Pick) => void }>(
+  function BrainSphere({ graph, actors, lowPower, log, attention, onPick }, ref) {
     const mount = useRef<HTMLDivElement>(null)
+    const pickRef = useRef(onPick)
+    pickRef.current = onPick
+    const logRef = useRef(log)
+    logRef.current = log
+    const attnRef = useRef(attention)
+    attnRef.current = attention
     const api = useRef<{
       scene: THREE.Scene
       positions: Map<string, THREE.Vector3>
       actorGroup: THREE.Group
       actorPos: Map<string, THREE.Vector3>
+      actorPicks: PickAt[]
       effects: Effect[]
+      captions: Map<string, { el: HTMLElement; obj: CSS2DObject; born: number }>
+      paintProjects: (attn: Record<string, Attention> | undefined) => void
       dot: THREE.Texture
       setLowPower: (on: boolean) => void
     } | null>(null)
@@ -112,6 +152,10 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
       const world = new THREE.Group()
       scene.add(world)
       const positions = new Map<string, THREE.Vector3>()
+      const picks: PickAt[] = []
+      const projLabel = new Map<string, HTMLElement>()
+      const projAnchor = new Map<string, THREE.Vector3>()
+      const projRanges = new Map<string, [number, number][]>() // [first point, count] in the core points
 
       // Nebula glow far behind, for depth.
       for (const [color, x, y, z, s] of [[0x1d4ed8, -30, 10, -60, 70], [0x7c3aed, 35, -15, -70, 60], [0x0e7490, 0, -25, -40, 50]] as const) {
@@ -133,7 +177,13 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
         anchors.push(anchor)
         // Beams aimed at a whole project land in its cluster inside the core, not on the shell.
         positions.set(p.id, dir.clone().multiplyScalar(R * 0.42))
+        const files = graph.nodes.filter((n) => n.kind === 'file' && n.project === p.project)
+        const lines = files.reduce((s, n) => s + (n.lines ?? 0), 0)
+        picks.push({ kind: 'project', id: p.id, label: p.label, project: p.project!, pos: anchor.clone().multiplyScalar(1.07), radius: 22,
+          sub: `project · ${files.length} files · ${lines.toLocaleString()} lines` })
         const l = label(p.label, '#7dd3fc', 'brain-label-project')
+        projLabel.set(p.project!, l.element)
+        projAnchor.set(p.project!, anchor.clone())
         l.position.copy(anchor.clone().multiplyScalar(1.07))
         world.add(l)
       })
@@ -152,10 +202,14 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
           const lobe = dir.clone().multiplyScalar(R * 0.42)
           const center = lobe.clone().add(new THREE.Vector3(gauss(rand), gauss(rand), gauss(rand)).multiplyScalar(R * 0.15))
           positions.set(n.id, center)
+          picks.push({ kind: 'file', id: n.id, label: n.label, project: n.project, path: n.path, pos: center, radius: 9,
+            sub: `${n.project}/${n.path} · ${(n.lines ?? 0).toLocaleString()} lines` })
           filaments.push(center.x, center.y, center.z, lobe.x * 0.4, lobe.y * 0.4, lobe.z * 0.4)
           const count = Math.min(80, Math.max(2, Math.ceil((n.lines ?? 20) / 12)))
           const spread = 0.25 + Math.min(1.1, count / 50)
           const c = cyan.clone().lerp(teal, rand() * 0.6)
+          const ranges = projRanges.get(n.project) ?? []
+          ranges.push([pts.length / 3, count]); projRanges.set(n.project, ranges)
           for (let k = 0; k < count; k++) {
             pts.push(center.x + gauss(rand) * spread, center.y + gauss(rand) * spread, center.z + gauss(rand) * spread)
             const b = 0.22 + rand() * 0.38
@@ -165,6 +219,7 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
         } else if (n.kind === 'note') {
           const p = new THREE.Vector3(gauss(rand), gauss(rand), gauss(rand)).multiplyScalar(R * 0.08)
           positions.set(n.id, p)
+          picks.push({ kind: 'note', id: n.id, label: n.label, path: n.path, pos: p, radius: 10, sub: `brain note · ${n.path}` })
           for (let k = 0; k < 12; k++) {
             pts.push(p.x + gauss(rand) * 0.3, p.y + gauss(rand) * 0.3, p.z + gauss(rand) * 0.3)
             cols.push(ice.r, ice.g, ice.b)
@@ -185,6 +240,46 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
       coreGeo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3))
       const coreMat = new THREE.PointsMaterial({ size: 0.17, map: dot, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true })
       world.add(new THREE.Points(coreGeo, coreMat))
+      const baseCols = Float32Array.from(cols)
+
+      // Paint each project by what it needs: label color, its lobe tinted (or dimmed when quiet), and a glow on its
+      // anchor that pulses when it needs you.
+      const halos = new Map<string, THREE.Sprite>()
+      let pulsing: THREE.Sprite[] = []
+      const paintProjects = (attn: Record<string, Attention> | undefined) => {
+        const colAttr = coreGeo.getAttribute('color') as THREE.BufferAttribute
+        pulsing = []
+        for (const [name, el] of projLabel) {
+          const a = attn?.[name]
+          const color = a ? ATTN_COLOR[a.level] : '#7dd3fc'
+          el.style.color = color
+          el.style.opacity = a?.level === 'quiet' ? '0.3' : a ? '1' : ''
+          el.style.fontWeight = a && a.level !== 'quiet' ? '700' : ''
+          const tint = new THREE.Color(color)
+          for (const [start, count] of projRanges.get(name) ?? []) {
+            for (let k = start; k < start + count; k++) {
+              const r = baseCols[k * 3], g = baseCols[k * 3 + 1], b = baseCols[k * 3 + 2]
+              if (a?.level === 'quiet') colAttr.setXYZ(k, r * 0.35, g * 0.35, b * 0.35)
+              else if (a) { const lum = Math.max(r, g, b) * 1.3; colAttr.setXYZ(k, r * 0.4 + tint.r * lum * 0.6, g * 0.4 + tint.g * lum * 0.6, b * 0.4 + tint.b * lum * 0.6) }
+              else colAttr.setXYZ(k, r, g, b)
+            }
+          }
+          let halo = halos.get(name)
+          if (a && a.level !== 'quiet') {
+            if (!halo) {
+              halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: dot, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }))
+              halo.position.copy(projAnchor.get(name)!)
+              world.add(halo); halos.set(name, halo)
+            }
+            halo.material.color.set(color)
+            halo.material.opacity = 0.6
+            halo.scale.setScalar(a.level === 'working' ? 2.2 : 3)
+            halo.visible = true
+            if (a.level !== 'working') pulsing.push(halo)
+          } else if (halo) halo.visible = false
+        }
+        colAttr.needsUpdate = true
+      }
 
       const filGeo = new THREE.BufferGeometry()
       filGeo.setAttribute('position', new THREE.Float32BufferAttribute(filaments, 3))
@@ -222,6 +317,88 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
       world.add(actorGroup)
       const effects: Effect[] = []
 
+      // ---- Hover and click ----
+      // Everything is checked in screen space: the nearest thing within its radius (in pixels) wins,
+      // and chats/agents/projects win over the small dots when they overlap.
+      const tip = document.createElement('div')
+      tip.className = 'brain-tip'
+      tip.style.display = 'none'
+      el.appendChild(tip)
+      const ringMat = new THREE.SpriteMaterial({ map: dot, color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending })
+      const ring = new THREE.Sprite(ringMat)
+      ring.visible = false
+      world.add(ring)
+      let hovered: PickAt | null = null
+      const v = new THREE.Vector3()
+      const pickAt = (cx: number, cy: number): PickAt | null => {
+        const r = renderer.domElement.getBoundingClientRect()
+        const x = cx - r.left, y = cy - r.top
+        let best: PickAt | null = null, bestScore = Infinity
+        for (const p of [...(api.current?.actorPicks ?? []), ...picks]) {
+          v.copy(p.pos).project(camera)
+          if (v.z > 1) continue
+          const sx = (v.x + 1) / 2 * r.width, sy = (1 - v.y) / 2 * r.height
+          const d = Math.hypot(sx - x, sy - y)
+          if (d > p.radius) continue
+          const score = d - (p.kind === 'actor' ? 30 : p.kind === 'project' ? 20 : 0)
+          if (score < bestScore) { best = p; bestScore = score }
+        }
+        return best
+      }
+      const show = (p: PickAt | null, cx = 0, cy = 0) => {
+        hovered = p
+        controls.autoRotate = !p
+        renderer.domElement.style.cursor = p ? 'pointer' : ''
+        ring.visible = !!p
+        if (!p) { tip.style.display = 'none'; return }
+        ring.position.copy(p.pos)
+        ring.scale.setScalar(p.kind === 'file' || p.kind === 'note' ? 1.6 : 2.6)
+        const r = el.getBoundingClientRect()
+        tip.innerHTML = ''
+        const t = document.createElement('div'); t.className = 'brain-tip-title'; t.textContent = p.label
+        const s = document.createElement('div'); s.className = 'brain-tip-sub'; s.textContent = p.sub
+        // What happened here lately (from the access log), newest first.
+        const touches = (e: LogEntry) => p.kind === 'actor' ? e.actor === p.id
+          : p.kind === 'project' ? e.project === p.project && (e.node === p.id || e.node.startsWith(`file:${p.project}/`))
+          : e.node === p.id
+        const recent = (logRef.current ?? []).filter(touches).slice(-4).reverse()
+        const acts = document.createElement('div'); acts.className = 'brain-tip-acts'
+        for (const e of recent) {
+          const row = document.createElement('div')
+          const dotEl = document.createElement('span'); dotEl.style.color = ACTION_COLOR[e.action] ?? '#fff'; dotEl.textContent = '● '
+          row.append(dotEl, `${describe(e, p.kind !== 'actor')} · ${ago(e.ts)}`)
+          acts.append(row)
+        }
+        const h = document.createElement('div'); h.className = 'brain-tip-hint'; h.textContent = HINT[p.kind]
+        const attn = p.kind === 'project' && p.project ? attnRef.current?.[p.project] : undefined
+        const whyEl = document.createElement('div'); whyEl.className = 'brain-tip-why'
+        if (attn) { whyEl.style.color = ATTN_COLOR[attn.level]; whyEl.textContent = attn.why.join(' · ') }
+        tip.append(t, s, ...(attn ? [whyEl] : []), ...(recent.length ? [acts] : []), h)
+        tip.style.display = 'block'
+        const left = Math.min(cx - r.left + 14, r.width - 270)
+        tip.style.left = `${Math.max(8, left)}px`
+        tip.style.top = `${Math.max(8, cy - r.top + 14)}px`
+      }
+      let down: { x: number; y: number } | null = null
+      const onMove = (e: PointerEvent) => {
+        if (e.buttons) { if (hovered) show(null); return } // dragging: just rotate
+        show(pickAt(e.clientX, e.clientY), e.clientX, e.clientY)
+      }
+      const onDown = (e: PointerEvent) => { down = { x: e.clientX, y: e.clientY } }
+      const onUp = (e: PointerEvent) => {
+        const moved = down ? Math.hypot(e.clientX - down.x, e.clientY - down.y) : 99
+        down = null
+        if (moved > 5) return
+        const p = pickAt(e.clientX, e.clientY)
+        if (p) { const { pos: _pos, radius: _r, ...pick } = p; pickRef.current?.(pick) } // eslint-disable-line @typescript-eslint/no-unused-vars
+      }
+      const onLeave = () => show(null)
+      const canvas = renderer.domElement
+      canvas.addEventListener('pointermove', onMove)
+      canvas.addEventListener('pointerdown', onDown)
+      canvas.addEventListener('pointerup', onUp)
+      canvas.addEventListener('pointerleave', onLeave)
+
       // ---- Render loop ----
       let frame = 0
       let running = true
@@ -248,6 +425,8 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
         frame = requestAnimationFrame(loop)
         if (!running) return
         controls.update()
+        const beat = 0.45 + 0.4 * Math.sin(t / 260)
+        for (const h of pulsing) { h.material.opacity = beat; h.scale.setScalar(2.6 + beat * 1.4) }
         for (let i = effects.length - 1; i >= 0; i--) {
           if (!effects[i].update(t)) {
             effects[i].dispose()
@@ -261,11 +440,16 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
       const onVis = () => { running = !document.hidden } // pause when the tab is hidden: saves battery
       document.addEventListener('visibilitychange', onVis)
 
-      api.current = { scene: world as unknown as THREE.Scene, positions, actorGroup, actorPos: new Map(), effects, dot, setLowPower }
+      api.current = { scene: world as unknown as THREE.Scene, positions, actorGroup, actorPos: new Map(), actorPicks: [], effects, captions: new Map(), paintProjects, dot, setLowPower }
+      paintProjects(attnRef.current)
 
       return () => {
         cancelAnimationFrame(frame)
         document.removeEventListener('visibilitychange', onVis)
+        canvas.removeEventListener('pointermove', onMove)
+        canvas.removeEventListener('pointerdown', onDown)
+        canvas.removeEventListener('pointerup', onUp)
+        canvas.removeEventListener('pointerleave', onLeave)
         ro.disconnect()
         controls.dispose()
         scene.traverse((o) => {
@@ -283,6 +467,7 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
     }, [graph])
 
     useEffect(() => { api.current?.setLowPower(lowPower) }, [lowPower])
+    useEffect(() => { api.current?.paintProjects(attention) }, [attention])
 
     // ---- Chats and agents: colored cubes outside the shell ----
     useEffect(() => {
@@ -293,10 +478,14 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
         if (child instanceof CSS2DObject) child.element.remove()
       }
       a.actorPos.clear()
+      a.actorPicks = []
       actors.forEach((actor, i) => {
         const dir = fibonacciDir(i * 3 + 1, Math.max(actors.length * 3, 8))
         const pos = dir.multiplyScalar(R * 1.32)
         a.actorPos.set(actor.id, pos)
+        const kindName = actor.kind === 'agent' ? 'agent' : actor.kind === 'chat' ? 'Ask chat' : 'Claude Code chat'
+        a.actorPicks.push({ kind: 'actor', id: actor.id, label: actor.label, project: actor.project, actor, pos: pos.clone(), radius: 22,
+          sub: `${kindName} · ${actor.status}${actor.topic && actor.topic !== actor.label ? ` · "${actor.topic}"` : ''}` })
         const color = actorColor(actor.id)
         const active = actor.status === 'working' || actor.status === 'running'
         const cube = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), new THREE.MeshBasicMaterial({ color }))
@@ -338,6 +527,31 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
         const flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: a.dot, color, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }))
         flash.position.copy(to)
         a.scene.add(line, spark, flash)
+        // A short caption where the beam lands: "harness edited Sidebar.tsx". One per spot (a newer one replaces it), at most 3 on screen.
+        const key = entry.node || entry.project
+        const old = a.captions.get(key)
+        if (old) { old.obj.removeFromParent(); old.el.remove(); a.captions.delete(key) }
+        if (a.captions.size >= 3) {
+          const [oldestKey, oldest] = [...a.captions.entries()].sort((x, y) => x[1].born - y[1].born)[0]
+          oldest.obj.removeFromParent(); oldest.el.remove(); a.captions.delete(oldestKey)
+        }
+        const cap = label(describe(entry), new THREE.Color(color).getStyle(), 'brain-caption')
+        cap.position.copy(to).add(new THREE.Vector3(0, 0.9, 0))
+        a.scene.add(cap)
+        const capInfo = { el: cap.element, obj: cap, born: performance.now() }
+        a.captions.set(key, capInfo)
+        a.effects.push({
+          update: (t) => {
+            if (a.captions.get(key) !== capInfo) return false
+            const age = (t - capInfo.born) / 1000
+            cap.element.style.opacity = String(age < 0.3 ? age / 0.3 : age < 2.6 ? 1 : Math.max(0, 1 - (age - 2.6) / 0.6))
+            return age < 3.2
+          },
+          dispose: () => {
+            if (a.captions.get(key) === capInfo) a.captions.delete(key)
+            cap.removeFromParent(); cap.element.remove()
+          },
+        })
         const start = performance.now()
         a.effects.push({
           update: (t) => {
