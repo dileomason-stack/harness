@@ -35,6 +35,9 @@ _lock = threading.Lock()
 # them too, or the replayed output lands on the wrong screen and lines double up / overlap.
 MODE = re.compile(rb"\x1b\[\?([\d;]+)([hl])")
 CLEAR = b"\x1b[2J"
+_ESC = re.compile(rb"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b.")
+# Words only Claude Code's popups show: permission prompts and the multiple-choice question box.
+_PROMPT = re.compile(r"(?:Do\s*you\s*want|Would\s*you\s*like)\s*to\s*proceed|tell\s*Claude\s*what\s*to\s*do|Enter\s*to\s*select|Esc\s*to\s*cancel")
 
 
 class Term:
@@ -47,6 +50,8 @@ class Term:
         self.listeners: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue]] = set()
         self.started = time.time()
         self.size = (120, 32)
+        self.prompt_up = False  # a permission / question popup is on screen (cleared when you press a key)
+        self.since_key = bytearray()  # output since your last keypress: only a popup drawn after it counts
         self.gen = 0  # which run of `claude` this tab is on (a hand-off or Reopen starts a new one)
 
     @property
@@ -81,6 +86,10 @@ class Term:
             if not data:
                 break
             self.buffer += data
+            self.since_key += data
+            del self.since_key[:-6000]
+            if not self.prompt_up and _PROMPT.search(_ESC.sub(b" ", bytes(self.since_key)).decode("utf-8", "ignore")):
+                self.prompt_up = True
             for m in MODE.finditer(data):
                 for n in m.group(1).split(b";"):
                     self.modes[n] = m.group(2)
@@ -104,6 +113,8 @@ class Term:
 
     def write(self, data: str) -> None:
         if self.fd is not None:
+            self.prompt_up = False  # you answered (if the popup is still up, its next redraw sets this again)
+            self.since_key.clear()
             os.write(self.fd, data.encode())
 
     def replay(self) -> bytes:
@@ -169,13 +180,9 @@ def load() -> None:
         pass
 
 
-_ESC = re.compile(rb"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b.")
-
-
 def asking(t: "Term") -> bool:
-    """Claude Code is showing a 'Do you want to ...?' permission prompt at the bottom of the screen."""
-    tail = _ESC.sub(b" ", bytes(t.buffer[-4000:])).decode("utf-8", "ignore")
-    return re.search(r"Do\s*you\s*want\s*to", tail) is not None
+    """Claude Code is showing a popup that waits for you: a permission prompt or a multiple-choice question."""
+    return t.prompt_up
 
 
 def listing() -> list[dict]:

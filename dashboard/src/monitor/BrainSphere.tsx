@@ -17,6 +17,10 @@ import type { Actor, Graph, LogEntry } from './types'
 
 export interface BrainHandle {
   fire: (entry: LogEntry) => void
+  /** Fly the camera to a project, file, note or chat and highlight it. False if it isn't on the map. */
+  focus: (id: string) => boolean
+  /** Drop the highlight and fly back out to the whole map. */
+  reset: () => void
 }
 
 /** Something you can hover and click on the map. */
@@ -114,6 +118,8 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
       effects: Effect[]
       captions: Map<string, { el: HTMLElement; obj: CSS2DObject; born: number }>
       paintProjects: (attn: Record<string, Attention> | undefined) => void
+      focus: (id: string) => boolean
+      reset: () => void
       dot: THREE.Texture
       setLowPower: (on: boolean) => void
     } | null>(null)
@@ -329,6 +335,7 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
       ring.visible = false
       world.add(ring)
       let hovered: PickAt | null = null
+      let focused: PickAt | null = null // what search flew to: stays highlighted until reset
       const v = new THREE.Vector3()
       const pickAt = (cx: number, cy: number): PickAt | null => {
         const r = renderer.domElement.getBoundingClientRect()
@@ -347,7 +354,7 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
       }
       const show = (p: PickAt | null, cx = 0, cy = 0) => {
         hovered = p
-        controls.autoRotate = !p
+        controls.autoRotate = !p && !focused
         renderer.domElement.style.cursor = p ? 'pointer' : ''
         ring.visible = !!p
         if (!p) { tip.style.display = 'none'; return }
@@ -399,6 +406,54 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
       canvas.addEventListener('pointerup', onUp)
       canvas.addEventListener('pointerleave', onLeave)
 
+      // ---- Search: fly to something and highlight it ----
+      const markerMat = new THREE.SpriteMaterial({ map: dot, color: 0xffffff, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending })
+      const marker = new THREE.Sprite(markerMat)
+      marker.visible = false
+      world.add(marker)
+      const found = label('', '#ffffff', 'brain-found')
+      found.visible = false
+      world.add(found)
+      let fly: { cam0: THREE.Vector3; cam1: THREE.Vector3; tgt0: THREE.Vector3; tgt1: THREE.Vector3; start: number; done?: () => void } | null = null
+      const flyTo = (target: THREE.Vector3, cam: THREE.Vector3, done?: () => void) => {
+        fly = { cam0: camera.position.clone(), cam1: cam, tgt0: controls.target.clone(), tgt1: target.clone(), start: performance.now(), done }
+      }
+      const focus = (id: string) => {
+        const p = [...(api.current?.actorPicks ?? []), ...picks].find((x) => x.id === id)
+        if (!p) return false
+        focused = p
+        controls.autoRotate = false
+        show(null)
+        // Look at it from outside: along its direction from the center (notes sit in the center, so keep the current side).
+        const dir = p.pos.length() > 1 ? p.pos.clone().normalize() : camera.position.clone().sub(controls.target).normalize()
+        const cam = p.pos.clone().add(dir.multiplyScalar(p.kind === 'file' || p.kind === 'note' ? 12.5 : 15))
+        const color = p.kind === 'actor' && p.actor ? actorColor(p.actor.id) : p.kind === 'note' ? '#bff7ff' : '#ffffff'
+        markerMat.color.set(color)
+        marker.position.copy(p.pos)
+        marker.visible = true
+        found.element.textContent = p.label
+        found.element.style.color = color
+        found.position.copy(p.pos).add(new THREE.Vector3(0, p.kind === 'file' || p.kind === 'note' ? 0.9 : 1.4, 0))
+        found.visible = true
+        flyTo(p.pos, cam, () => {
+          // Open its hover card where it landed, so "click to open" is right there.
+          if (focused !== p) return
+          const r = renderer.domElement.getBoundingClientRect()
+          v.copy(p.pos).project(camera)
+          show(p, r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height)
+        })
+        return true
+      }
+      const reset = () => {
+        if (!focused) return
+        focused = null
+        marker.visible = false
+        found.visible = false
+        show(null)
+        const dir = camera.position.clone().sub(controls.target).normalize()
+        flyTo(new THREE.Vector3(), dir.multiplyScalar(40.5), () => { controls.autoRotate = !hovered })
+      }
+
       // ---- Render loop ----
       let frame = 0
       let running = true
@@ -424,7 +479,20 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
       const loop = (t: number) => {
         frame = requestAnimationFrame(loop)
         if (!running) return
+        if (fly) {
+          const k = Math.min(1, Math.max(0, (t - fly.start) / 1000))
+          const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2 // ease in-out
+          camera.position.lerpVectors(fly.cam0, fly.cam1, e)
+          controls.target.lerpVectors(fly.tgt0, fly.tgt1, e)
+          if (k >= 1) { const done = fly.done; fly = null; done?.() }
+        }
         controls.update()
+        if (focused) {
+          const pulse = 0.5 + 0.5 * Math.sin(t / 200)
+          const base = focused.kind === 'file' || focused.kind === 'note' ? 1.4 : 2.4
+          marker.scale.setScalar(base + pulse * base * 0.8)
+          markerMat.opacity = 0.55 + pulse * 0.45
+        }
         const beat = 0.45 + 0.4 * Math.sin(t / 260)
         for (const h of pulsing) { h.material.opacity = beat; h.scale.setScalar(2.6 + beat * 1.4) }
         for (let i = effects.length - 1; i >= 0; i--) {
@@ -440,7 +508,7 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
       const onVis = () => { running = !document.hidden } // pause when the tab is hidden: saves battery
       document.addEventListener('visibilitychange', onVis)
 
-      api.current = { scene: world as unknown as THREE.Scene, positions, actorGroup, actorPos: new Map(), actorPicks: [], effects, captions: new Map(), paintProjects, dot, setLowPower }
+      api.current = { scene: world as unknown as THREE.Scene, positions, actorGroup, actorPos: new Map(), actorPicks: [], effects, captions: new Map(), paintProjects, focus, reset, dot, setLowPower }
       paintProjects(attnRef.current)
 
       return () => {
@@ -504,6 +572,8 @@ export const BrainSphere = forwardRef<BrainHandle, { graph: Graph | null; actors
 
     // ---- Beams ----
     useImperativeHandle(ref, () => ({
+      focus: (id: string) => api.current?.focus(id) ?? false,
+      reset: () => api.current?.reset(),
       fire(entry: LogEntry) {
         const a = api.current
         if (!a) return

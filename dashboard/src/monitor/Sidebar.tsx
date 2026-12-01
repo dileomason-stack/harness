@@ -57,6 +57,9 @@ export function Sidebar({ view, onNavigate }: { view: Page; onNavigate: (p: Page
   const open = selected && list.some((c) => c.id === selected) ? selected : list[list.length - 1]?.id
   const active = TAB_OF[view] ?? view
   const review = useToReview(list, active === 'code' ? open ?? null : null)
+  // A count in the browser tab's title, like Gmail's "(2)", when chats want permission or have finished. No sound, no Mac alerts.
+  const waiting = list.filter((c) => c.asking || review.includes(c.id)).length
+  useEffect(() => { document.title = waiting ? `(${waiting}) Harness` : 'Harness' }, [waiting])
   const needs = overview?.needs_you ?? []
   const houses = needs.filter((n) => /house/i.test(n.title)).length
     const badge: Partial<Record<Tab, { n?: number }>> = {

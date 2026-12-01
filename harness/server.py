@@ -1393,6 +1393,32 @@ def tabs_rename(tid: str, body: dict, request: Request):
     return {"ok": True}
 
 
+class OpenFile(BaseModel):
+    path: str
+    line: int = 0
+
+
+VSCODE = Path("/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code")
+
+
+@app.post("/api/tabs/{tid}/open-file")
+def tabs_open_file(tid: str, req: OpenFile, request: Request):
+    """Cmd+click a file path in a Code tab: open it in VS Code at that line (paths are relative to the chat's folder)."""
+    _local_only(request.headers.get("host"))
+    t = terminals.tabs.get(tid)
+    if not t:
+        raise HTTPException(404, "No such tab.")
+    p = Path(req.path).expanduser()
+    p = (p if p.is_absolute() else Path(t.cwd) / p).resolve()
+    if not p.is_file() or not p.is_relative_to(Path.home()):
+        raise HTTPException(404, "Couldn't find that file.")
+    if VSCODE.exists():
+        subprocess.Popen([str(VSCODE), "-g", f"{p}:{max(req.line, 1)}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        subprocess.Popen(["open", str(p)])
+    return {"ok": True, "path": str(p)}
+
+
 @app.delete("/api/tabs/{tid}")
 def tabs_close(tid: str, request: Request):
     _local_only(request.headers.get("host"))
@@ -1402,7 +1428,9 @@ def tabs_close(tid: str, request: Request):
 
 @app.websocket("/api/tabs/{tid}/ws")
 async def tabs_ws(ws: WebSocket, tid: str):
-    if (ws.headers.get("host") or "").rsplit(":", 1)[0] not in LOCAL_HOSTS or tid not in terminals.tabs:
+    # Also check which page is connecting: a website open in another browser tab must never get a keyboard into this Mac.
+    origin = (ws.headers.get("origin") or "").split("://", 1)[-1].rsplit(":", 1)[0]
+    if (ws.headers.get("host") or "").rsplit(":", 1)[0] not in LOCAL_HOSTS or origin not in LOCAL_HOSTS or tid not in terminals.tabs:
         await ws.close(code=4403)
         return
     await ws.accept()

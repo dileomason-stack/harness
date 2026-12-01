@@ -1,5 +1,5 @@
 // The Brain Monitor: home screen. Status on the left, the 3D brain in the middle, the access log on the right.
-import { Play, Zap, ZapOff } from 'lucide-react'
+import { Play, Search, X, Zap, ZapOff } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { usePolling } from '../api'
 import { fmtTokens } from '../format'
@@ -133,6 +133,48 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
     a.status === 'working' || a.status === 'running' || a.status === 'waiting' ||
     Date.now() - new Date(a.last_at).getTime() < 3 * 3600 * 1000).slice(0, 8), [actors])
 
+  // ---- Search and fly: type a project, file, note or chat; the map flies to it ----
+  const [q, setQ] = useState('')
+  const [sel, setSel] = useState(0)
+  const [listOpen, setListOpen] = useState(false)
+  const [found, setFound] = useState<string | null>(null)
+  const searchBox = useRef<HTMLInputElement>(null)
+  const results = useMemo(() => {
+    const s = q.trim().toLowerCase()
+    if (!s) return []
+    const order = { project: 0, actor: 1, note: 2, file: 3 }
+    const items = [
+      ...(graph?.nodes ?? []).map((n) => ({ id: n.id, kind: n.kind as keyof typeof order, label: n.label,
+        sub: n.kind === 'file' ? `${n.project}/${n.path}` : n.kind === 'note' ? `note · ${n.path}` : 'project' })),
+      ...sphereActors.map((a) => ({ id: a.id, kind: 'actor' as const, label: a.label,
+        sub: a.kind === 'agent' ? 'agent' : a.kind === 'chat' ? 'Ask chat' : 'Claude Code chat' })),
+    ]
+    return items.map((it) => {
+      const l = it.label.toLowerCase()
+      const score = l.startsWith(s) ? 0 : l.includes(s) ? 1 : it.sub.toLowerCase().includes(s) ? 2 : -1
+      return { ...it, score }
+    }).filter((it) => it.score >= 0)
+      .sort((a, b) => a.score - b.score || order[a.kind] - order[b.kind] || a.label.length - b.label.length)
+      .slice(0, 8)
+  }, [q, graph, sphereActors])
+  function choose(it: { id: string; label: string }) {
+    if (sphere.current?.focus(it.id)) { setFound(it.id); setQ(it.label); setListOpen(false); searchBox.current?.blur() }
+    else flash("That one isn't on the map right now.")
+  }
+  function clearSearch() { setQ(''); setFound(null); setListOpen(false); sphere.current?.reset() }
+  // "/" jumps to the search box from anywhere on this page.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement
+      if (e.key === '/' && !(t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t.isContentEditable)) {
+        e.preventDefault(); searchBox.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  const KIND_DOT: Record<string, string> = { project: '#7dd3fc', actor: '#fb8a3c', note: '#bff7ff', file: '#3ee8ff' }
+
   return (
     <div className="monitor flex h-full flex-col font-sans">
       <TopBar active="home" onNavigate={onNavigate}>
@@ -170,10 +212,41 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
               {projectRows?.length ?? '–'} projects · {fileCount} files · {fmtTokens(lines)} lines · {overview?.notes ?? '–'} notes
             </div>
           </div>
+          <div className="absolute left-1/2 top-3 z-10 w-[min(320px,45%)] -translate-x-1/2 font-mono">
+            <div className={`flex items-center gap-1.5 rounded-md border bg-black/60 px-2 py-1 backdrop-blur ${found ? 'border-cyan/60' : 'border-line'}`}>
+              <Search className="size-3 shrink-0 text-dim" />
+              <input ref={searchBox} value={q} placeholder="Find a project, file, note or chat  ( / )"
+                onChange={(e) => { setQ(e.target.value); setSel(0); setListOpen(true) }}
+                onFocus={() => setListOpen(true)} onBlur={() => setTimeout(() => setListOpen(false), 150)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') { e.preventDefault(); setSel((i) => Math.min(i + 1, results.length - 1)) }
+                  else if (e.key === 'ArrowUp') { e.preventDefault(); setSel((i) => Math.max(i - 1, 0)) }
+                  else if (e.key === 'Enter' && results[sel]) choose(results[sel])
+                  else if (e.key === 'Escape') { clearSearch(); searchBox.current?.blur() }
+                }}
+                className="min-w-0 flex-1 bg-transparent text-[11px] text-bright outline-none placeholder:text-dim/70" />
+              {(q || found) && <button onClick={clearSearch} title="Clear and zoom back out" className="text-dim hover:text-cyan"><X className="size-3" /></button>}
+            </div>
+            {listOpen && results.length > 0 && (
+              <div className="mt-1 overflow-hidden rounded-md border border-line bg-panel/95 backdrop-blur">
+                {results.map((it, i) => (
+                  <button key={it.id} onMouseDown={(e) => { e.preventDefault(); choose(it) }} onMouseEnter={() => setSel(i)}
+                    className={`flex w-full items-baseline gap-2 px-2 py-1 text-left ${i === sel ? 'bg-cyan/10' : ''}`}>
+                    <span style={{ color: KIND_DOT[it.kind] }} className="text-[9px]">●</span>
+                    <span className="truncate text-[11px] text-bright">{it.label}</span>
+                    <span className="ml-auto truncate text-[9.5px] text-dim">{it.sub}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {listOpen && q.trim() && results.length === 0 && (
+              <div className="mt-1 rounded-md border border-line bg-panel/95 px-2 py-1 text-[10px] text-dim">Nothing on the map matches.</div>
+            )}
+          </div>
           <button onClick={replay} className="absolute right-3 top-3 flex items-center gap-1 rounded-md border border-line bg-black/40 px-2 py-1 font-mono text-[10px] text-dim backdrop-blur hover:text-cyan">
             <Play className="size-3" /> REPLAY
           </button>
-          <div className="pointer-events-none absolute right-4 top-11 font-mono text-[9px] text-dim/70">hover to see what happened · click to open · drag to rotate</div>
+          <div className="pointer-events-none absolute right-4 top-11 font-mono text-[9px] text-dim/70">hover to see what happened · click to open · drag to rotate · / to search</div>
           <div className="pointer-events-none absolute bottom-3 left-4 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[9px] text-dim">
             <span><span className="text-[#ff5d5d]">●</span> failed</span>
             <span><span className="text-[#fb8a3c]">●</span> needs you</span>

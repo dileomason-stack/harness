@@ -68,8 +68,12 @@ body {
 /* Terminal scrollbar hidden so the fit addon doesn't reserve a gap on the right */
 .monitor .xterm .xterm-viewport { scrollbar-width: none; }
 .monitor .xterm .xterm-viewport::-webkit-scrollbar { display: none; width: 0; }
-/* Dictation shows its text in xterm's composition box; let it wrap instead of running off to the right. */
-.monitor .xterm .composition-view { white-space: pre-wrap; word-break: break-word; max-width: min(60%, 640px); }
+/* Dictation shows its text in xterm's composition box. xterm puts it at the cursor (the bottom line) with a fixed
+   one-line height, so wrapped text fell below the edge and vanished. Pin it to the bottom of the terminal, full
+   width, growing upward. */
+.monitor .xterm .composition-view { white-space: pre-wrap; word-break: break-word; left: 8px !important; right: 8px;
+  top: auto !important; bottom: 6px; height: auto !important; max-width: none; max-height: 45%; overflow-y: auto;
+  padding: 4px 8px; border: 1px solid rgba(62,232,255,0.5); border-radius: 6px; background: #0a121a; color: #e3f4fa; z-index: 10; }
 .monitor .xterm .xterm-helper-textarea { width: 1px !important; height: 1px !important; white-space: nowrap; overflow: hidden; }
 .monitor .xterm, .monitor .xterm .xterm-screen { overflow: clip; }
 .brain-labels { position: absolute; inset: 0; pointer-events: none; }
@@ -83,6 +87,8 @@ body {
 .brain-tip-acts { margin-top: 5px; display: grid; gap: 2px; font-size: 10px; color: var(--color-bright); opacity: 0.9; }
 .brain-caption { font-family: var(--font-mono); font-size: 10px; font-weight: 600; white-space: nowrap; padding: 1px 6px; border-radius: 4px;
   background: rgba(3,7,14,0.75); text-shadow: 0 0 6px currentColor; opacity: 0; pointer-events: none; }
+.brain-found { font-family: var(--font-mono); font-size: 11px; font-weight: 700; white-space: nowrap; padding: 2px 7px; border-radius: 5px;
+  background: rgba(3,7,14,0.85); border: 1px solid currentColor; text-shadow: 0 0 6px currentColor; pointer-events: none; }
 .brain-tip-why { margin-top: 4px; font-size: 10.5px; font-weight: 600; }
 .brain-tip-hint { margin-top: 4px; font-size: 9.5px; color: var(--color-cyan); }
 @keyframes fresh { from { background: rgba(62, 232, 255, 0.16); } to { background: transparent; } }

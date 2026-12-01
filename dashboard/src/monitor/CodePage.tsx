@@ -1,10 +1,13 @@
 // Code: your Claude Code chats as tabs (like Orca). Each tab is the real `claude` running in a
 // project folder; click between them, + for a new one. Works on the Mac only (not over Tailscale).
 import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon } from '@xterm/addon-search'
+import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { WebglAddon } from '@xterm/addon-webgl'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { History, Loader2, Plus, RefreshCw, SquareTerminal, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, History, Loader2, Plus, RefreshCw, Search, SquareTerminal, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { usePolling } from '../api'
 import { timeAgo } from '../format'
@@ -18,63 +21,159 @@ const post = (url: string, body?: unknown) =>
   fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) })
 
 
+// Terminal text size, shared by every tab: Cmd+= / Cmd+- / Cmd+0 (only the terminal, not the whole dashboard).
+const FONT_KEY = 'termFontSize', FONT_DEFAULT = 13
+function loadFont() { try { return Number(localStorage.getItem(FONT_KEY)) || FONT_DEFAULT } catch { return FONT_DEFAULT } }
+function setFont(size: number) {
+  const s = Math.max(9, Math.min(24, size))
+  try { localStorage.setItem(FONT_KEY, String(s)) } catch { /* ignore */ }
+  window.dispatchEvent(new CustomEvent('term-font', { detail: s }))
+}
+
+// File paths Cmd+click can open: "src/App.tsx", "./notes.md:12", "~/Developer/x/y.py". Not inside a web link.
+const EXT = 'tsx?|jsx?|mjs|cjs|py|swift|md|json|css|scss|html|ya?ml|toml|sh|zsh|txt|rs|go|java|kt|c|h|cc|cpp|hpp|m|mm|sql|csv|plist|xcconfig|env|lock'
+const FILE_RE = new RegExp(`(?<![\\w/.~-])((?:~/|\\.{1,2}/|/)?(?:[\\w.@-]+/)*[\\w.@-]+\\.(?:${EXT}))(?::(\\d+))?(?![\\w/-])`, 'g')
+
 // One live terminal. Stays mounted while you look at other tabs, so switching back is instant.
 function TermView({ id, active }: { id: string; active: boolean }) {
   const box = useRef<HTMLDivElement>(null)
   const term = useRef<Terminal | null>(null)
   const fit = useRef<FitAddon | null>(null)
-  const sock = useRef<WebSocket | null>(null)
+  const finder = useRef<SearchAddon | null>(null)
+  const findBox = useRef<HTMLInputElement>(null)
+  const [finding, setFinding] = useState(false)
+  const [query, setQuery] = useState('')
+  const [note, setNote] = useState('')
 
   useEffect(() => {
     const t = new Terminal({
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 13, cursorBlink: true, allowProposedApi: true,
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: loadFont(), cursorBlink: true, allowProposedApi: true,
+      scrollback: 10_000,
       theme: { background: '#05080f', foreground: '#d6e2f0', cursor: '#22d3ee', selectionBackground: '#22d3ee44' },
     })
     const f = new FitAddon()
     t.loadAddon(f)
+    // Right widths for Claude Code's symbols and emoji (⏺ ✻ ✔ …), or lines drift and leave stray characters.
+    t.loadAddon(new Unicode11Addon())
+    t.unicode.activeVersion = '11'
+    const search = new SearchAddon()
+    t.loadAddon(search)
     t.loadAddon(new WebLinksAddon((e, uri) => { if (e.metaKey) window.open(uri, '_blank') }))  // Cmd+click a link
-    // Same keys as the real Terminal: Option+arrows jump words, Shift+Enter = new line in the prompt.
-    t.options.macOptionIsMeta = true
+    t.options.macOptionIsMeta = true  // Option+arrows jump words, Option+Backspace deletes a word
     t.options.macOptionClickForcesSelection = true  // Option+drag selects text even while claude uses the mouse
+
+    // Keys go to claude through the socket. While it's reconnecting (the dashboard restarting), hold them and send after.
+    let ws: WebSocket | null = null
+    const held: string[] = []
+    const send = (data: string) => {
+      if (ws?.readyState === 1) ws.send(JSON.stringify({ type: 'input', data }))
+      else if (held.length < 200) held.push(data)
+    }
+    const flashNote = (msg: string) => { setNote(msg); window.setTimeout(() => setNote(''), 2500) }
+
+    // Mac keys, like Terminal.
     t.attachCustomKeyEventHandler((e) => {
-      if (e.type === 'keydown' && e.key === 'Enter' && e.shiftKey) { sock.current?.readyState === 1 && sock.current.send(JSON.stringify({ type: 'input', data: '\x1b\r' })); return false }
+      if (e.type !== 'keydown') return true
+      if (e.key === 'Enter' && e.shiftKey) { send('\x1b\r'); return false }  // new line in the prompt
+      if (!e.metaKey || e.ctrlKey || e.altKey) return true
+      const stop = (fn: () => void) => { e.preventDefault(); fn(); return false }
+      switch (e.key) {
+        case 'Backspace': return stop(() => send('\x15'))      // delete the whole line
+        case 'ArrowLeft': return stop(() => send('\x01'))      // start of line
+        case 'ArrowRight': return stop(() => send('\x05'))     // end of line
+        case 'k': return stop(() => t.clear())                 // clear the scrollback
+        case 'f': return stop(() => { setFinding(true); window.setTimeout(() => findBox.current?.select(), 0) })
+        case '=': case '+': return stop(() => setFont(loadFont() + 1))
+        case '-': return stop(() => setFont(loadFont() - 1))
+        case '0': return stop(() => setFont(FONT_DEFAULT))
+      }
       return true
     })
+
+    // Cmd+click a file path: open it in VS Code at that line.
+    const links = t.registerLinkProvider({
+      provideLinks(y, cb) {
+        const line = t.buffer.active.getLine(y - 1)
+        if (!line) return cb(undefined)
+        // Build the line's text with each character's column (wide characters take two columns).
+        let text = ''
+        const col: number[] = []
+        for (let x = 0; x < line.length; x++) {
+          const cell = line.getCell(x)
+          if (!cell || cell.getWidth() === 0) continue
+          const ch = cell.getChars() || ' '
+          for (let k = 0; k < ch.length; k++) col.push(x + 1)
+          text += ch
+        }
+        const out = []
+        for (const m of text.matchAll(FILE_RE)) {
+          const i = m.index ?? 0
+          if (/https?:\/\/\S*$/.test(text.slice(0, i))) continue  // part of a web link
+          const end = i + m[0].length - 1
+          out.push({
+            range: { start: { x: col[i], y }, end: { x: col[end], y } },
+            text: m[0],
+            decorations: { underline: true, pointerCursor: true },
+            activate: (e: MouseEvent) => {
+              if (!e.metaKey) return
+              post(`/api/tabs/${id}/open-file`, { path: m[1], line: Number(m[2] ?? 0) })
+                .then((r) => flashNote(r.ok ? `Opening ${m[1].split('/').pop()}…` : `Couldn't find ${m[1]}`))
+                .catch(() => flashNote(`Couldn't open ${m[1]}`))
+            },
+          })
+        }
+        cb(out.length ? out : undefined)
+      },
+    })
+
     t.open(box.current!)
-    term.current = t; fit.current = f
+    // Draw with the graphics card (much smoother). If the browser takes it away, fall back to normal drawing.
+    try {
+      const gl = new WebglAddon()
+      gl.onContextLoss(() => gl.dispose())
+      t.loadAddon(gl)
+    } catch { /* no WebGL: normal drawing */ }
+    term.current = t; fit.current = f; finder.current = search
     let closed = false
     let retry: number | undefined
 
     const connect = () => {
-      const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/tabs/${id}/ws`)
-      ws.binaryType = 'arraybuffer'
-      ws.onopen = () => { t.reset(); try { f.fit() } catch { /* hidden */ } ws.send(JSON.stringify({ type: 'resize', cols: t.cols, rows: t.rows })) }
-      ws.onmessage = (e) => t.write(new Uint8Array(e.data as ArrayBuffer))
-      ws.onclose = () => { if (!closed) retry = window.setTimeout(connect, 2000) }  // the dashboard restarted: reconnect
-      sock.current = ws
+      const s = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/tabs/${id}/ws`)
+      s.binaryType = 'arraybuffer'
+      s.onopen = () => {
+        t.reset(); try { f.fit() } catch { /* hidden */ }
+        s.send(JSON.stringify({ type: 'resize', cols: t.cols, rows: t.rows }))
+        for (const d of held.splice(0)) s.send(JSON.stringify({ type: 'input', data: d }))
+      }
+      s.onmessage = (e) => t.write(new Uint8Array(e.data as ArrayBuffer))
+      s.onclose = () => { if (!closed) retry = window.setTimeout(connect, 2000) }  // the dashboard restarted: reconnect
+      ws = s
     }
     connect()
-    const input = t.onData((data) => sock.current?.readyState === 1 && sock.current.send(JSON.stringify({ type: 'input', data })))
-    const resize = t.onResize(({ cols, rows }) => sock.current?.readyState === 1 && sock.current.send(JSON.stringify({ type: 'resize', cols, rows })))
+    const input = t.onData(send)
+    const resize = t.onResize(({ cols, rows }) => ws?.readyState === 1 && ws.send(JSON.stringify({ type: 'resize', cols, rows })))
     // Wait until resizing settles: every size change makes claude repaint the whole screen.
     let settle: number | undefined
-    const ro = new ResizeObserver(() => { clearTimeout(settle); settle = window.setTimeout(() => { try { f.fit() } catch { /* not visible */ } }, 120) })
+    const refit = () => { clearTimeout(settle); settle = window.setTimeout(() => { try { f.fit() } catch { /* not visible */ } }, 120) }
+    const ro = new ResizeObserver(refit)
     ro.observe(box.current!)
+    const onFont = (e: Event) => { t.options.fontSize = (e as CustomEvent<number>).detail; refit() }
+    window.addEventListener('term-font', onFont)
 
     // Drop a file / paste a screenshot: save it on the Mac, then type its path into the chat.
     const el = box.current!
-    const send = async (files: File[]) => {
+    const upload = async (files: File[]) => {
       const paths: string[] = []
-      for (const f of files) {
-        const ext = f.type.startsWith('image/') && !f.name.includes('.') ? '.' + f.type.split('/')[1] : ''
-        const r = await fetch(`/api/tabs/upload?name=${encodeURIComponent((f.name || 'screenshot') + ext)}`, { method: 'POST', body: f })
+      for (const file of files) {
+        const ext = file.type.startsWith('image/') && !file.name.includes('.') ? '.' + file.type.split('/')[1] : ''
+        const r = await fetch(`/api/tabs/upload?name=${encodeURIComponent((file.name || 'screenshot') + ext)}`, { method: 'POST', body: file })
         if (r.ok) paths.push((await r.json()).path)
       }
-      if (paths.length && sock.current?.readyState === 1) sock.current.send(JSON.stringify({ type: 'input', data: paths.join(' ') + ' ' }))
+      if (paths.length) send(paths.join(' ') + ' ')
     }
-    const onDrop = (e: DragEvent) => { if (e.dataTransfer?.files.length) { e.preventDefault(); void send([...e.dataTransfer.files]) } }
+    const onDrop = (e: DragEvent) => { if (e.dataTransfer?.files.length) { e.preventDefault(); void upload([...e.dataTransfer.files]) } }
     const onOver = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() }
-    const onPaste = (e: ClipboardEvent) => { if (e.clipboardData?.files.length) { e.preventDefault(); e.stopPropagation(); void send([...e.clipboardData.files]) } }
+    const onPaste = (e: ClipboardEvent) => { if (e.clipboardData?.files.length) { e.preventDefault(); e.stopPropagation(); void upload([...e.clipboardData.files]) } }
     el.addEventListener('drop', onDrop); el.addEventListener('dragover', onOver); el.addEventListener('paste', onPaste, true)
     // Voice-to-text types into xterm's hidden text box; as it grows, the browser scrolls things sideways to keep the
     // caret in view and the terminal slides off the left edge. Undo any such scroll (only the viewport may scroll, and only up/down).
@@ -86,16 +185,40 @@ function TermView({ id, active }: { id: string; active: boolean }) {
     }
     const wrap = el.parentElement!
     wrap.addEventListener('scroll', unscroll, true)
-    return () => { wrap.removeEventListener('scroll', unscroll, true); el.removeEventListener('drop', onDrop); el.removeEventListener('dragover', onOver); el.removeEventListener('paste', onPaste, true); closed = true; clearTimeout(retry); clearTimeout(settle); ro.disconnect(); input.dispose(); resize.dispose(); sock.current?.close(); t.dispose() }
+    return () => {
+      wrap.removeEventListener('scroll', unscroll, true); el.removeEventListener('drop', onDrop); el.removeEventListener('dragover', onOver)
+      el.removeEventListener('paste', onPaste, true); window.removeEventListener('term-font', onFont)
+      closed = true; clearTimeout(retry); clearTimeout(settle); ro.disconnect(); links.dispose(); input.dispose(); resize.dispose(); ws?.close(); t.dispose()
+    }
   }, [id])
 
   useEffect(() => {
     if (active) { try { fit.current?.fit() } catch { /* */ } term.current?.focus() }
   }, [active])
 
+  const find = (back = false) => { if (query) (back ? finder.current?.findPrevious(query) : finder.current?.findNext(query)) }
+  const closeFind = () => { setFinding(false); finder.current?.clearDecorations(); term.current?.clearSelection(); term.current?.focus() }
+
   // The padding is a separate wrapper: the fit code measures `box`, so `box` must have no padding of its own,
   // or the terminal thinks it has more columns than fit and long lines are cut off / garbled.
-  return <div className={`absolute inset-0 overflow-clip ${active ? '' : 'invisible'}`}><div ref={box} className="absolute inset-2" /></div>
+  return (
+    <div className={`absolute inset-0 overflow-clip ${active ? '' : 'invisible'}`}>
+      <div ref={box} className="absolute inset-2" />
+      {finding && (
+        <div className="absolute right-4 top-2 z-20 flex items-center gap-1 rounded-md border border-cyan/40 bg-[#0a121a] px-2 py-1 text-[12px] shadow-lg">
+          <Search className="size-3.5 text-dim" />
+          <input ref={findBox} value={query} placeholder="Find in this chat" autoFocus
+            onChange={(e) => { setQuery(e.target.value); if (e.target.value) finder.current?.findNext(e.target.value, { incremental: true }) }}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); find(e.shiftKey) } else if (e.key === 'Escape') closeFind() }}
+            className="w-44 bg-transparent text-bright outline-none placeholder:text-dim/70" />
+          <button onClick={() => find(true)} title="Previous (Shift+Enter)" className="text-dim hover:text-cyan"><ChevronUp className="size-3.5" /></button>
+          <button onClick={() => find()} title="Next (Enter)" className="text-dim hover:text-cyan"><ChevronDown className="size-3.5" /></button>
+          <button onClick={closeFind} title="Close (Esc)" className="text-dim hover:text-cyan"><X className="size-3.5" /></button>
+        </div>
+      )}
+      {note && <div className="absolute bottom-3 right-4 z-20 rounded-md border border-line bg-[#0a121a] px-2 py-1 text-[11px] text-dim">{note}</div>}
+    </div>
+  )
 }
 
 function NewTab({ onOpened, onClose }: { onOpened: (id: string) => void; onClose: () => void }) {
