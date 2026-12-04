@@ -436,5 +436,99 @@ def cards(manager) -> list[dict]:
             c["running"] = False
         if i in nxt:
             c["next"] = nxt[i]
+        if i in EXTRA_OK:
+            c["extra"] = extras().get(i, "")
         out.append(c)
-    return out
+    return out + [custom_card(a, manager) for a in custom_agents()]
+
+
+# ---------- Your own agents, and extra instructions for the built-in ones ----------
+# Both live in the brain (brain/agents/), so they stay on this Mac and aren't part of the code.
+
+AGENTS_DIR = BRAIN_DIR / "agents"
+CUSTOM_FILE = AGENTS_DIR / "custom.json"
+EXTRA_FILE = AGENTS_DIR / "extra.json"
+CUSTOM_MARK = "Agent: "
+# What an agent you make may do. "edit" works on its own branch; you approve its changes (like Code changer).
+ABILITIES = {"read": "Read a project's code", "web": "Search the web", "edit": "Change a project's code (you approve)"}
+MODELS = {"haiku": "Haiku", "sonnet": "Sonnet", "opus": "Opus"}
+# Built-in agents whose prompt can take your extra instructions (the others hand off to their own pages).
+EXTRA_OK = {"bug_hunter", "application", "house_hunter"}
+
+
+def _read_json(path, default):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def custom_agents() -> list[dict]:
+    return _read_json(CUSTOM_FILE, [])
+
+
+def extras() -> dict:
+    return _read_json(EXTRA_FILE, {})
+
+
+def save_custom(agent: dict) -> dict:
+    """Create (no id) or update one of your agents."""
+    name = str(agent.get("name", "")).strip()[:40]
+    instructions = str(agent.get("instructions", "")).strip()
+    if not name or not instructions:
+        raise ValueError("Give it a name and say what it should do.")
+    can = agent.get("can") if agent.get("can") in ABILITIES else "read"
+    model = agent.get("model") if agent.get("model") in MODELS else "sonnet"
+    items = custom_agents()
+    aid = agent.get("id") or "my_" + (_slug(name) or "agent")
+    if not agent.get("id"):
+        base, n = aid, 2
+        while any(a["id"] == aid for a in items) or any(a["id"] == aid for a in AGENTS):
+            aid, n = f"{base}_{n}", n + 1
+    clean = {"id": aid, "name": name, "instructions": instructions[:8000], "can": can, "model": model}
+    items = [a for a in items if a["id"] != aid] + [clean]
+    AGENTS_DIR.mkdir(parents=True, exist_ok=True)
+    CUSTOM_FILE.write_text(json.dumps(items, indent=2))
+    return clean
+
+
+def delete_custom(aid: str) -> None:
+    items = [a for a in custom_agents() if a["id"] != aid]
+    AGENTS_DIR.mkdir(parents=True, exist_ok=True)
+    CUSTOM_FILE.write_text(json.dumps(items, indent=2))
+
+
+def set_extra(aid: str, text: str) -> None:
+    if aid not in EXTRA_OK:
+        raise ValueError("That agent can't take extra instructions.")
+    e = extras()
+    e[aid] = text.strip()[:4000]
+    if not e[aid]:
+        e.pop(aid)
+    AGENTS_DIR.mkdir(parents=True, exist_ok=True)
+    EXTRA_FILE.write_text(json.dumps(e, indent=2))
+
+
+def with_extra(aid: str, cfg: RunConfig) -> RunConfig:
+    """Add your extra instructions for a built-in agent to its prompt."""
+    extra = extras().get(aid)
+    if extra:
+        cfg.prompt += f"\n\nMason's extra instructions for this agent (follow them):\n{extra}"
+    return cfg
+
+
+def custom_prompt(a: dict, text: str) -> str:
+    prompt = f"{CUSTOM_MARK}{a['name']}\n\n{a['instructions']}"
+    if text.strip():
+        prompt += f"\n\nFor this run, Mason adds:\n{text.strip()}"
+    return prompt + "\n\nEnd with a short, plain-language summary of what you found or did."
+
+
+def custom_card(a: dict, manager) -> dict:
+    last = _last_run(lambda m: str(m.get("prompt", "")).startswith(f"{CUSTOM_MARK}{a['name']}\n"))
+    live = manager.runs.get(last["run_id"]) if last else None
+    return {"id": a["id"], "name": a["name"], "model": MODELS[a["model"]], "custom": True,
+            "needs": "project" if a["can"] in ("read", "edit") else None,
+            "what": a["instructions"].split("\n")[0][:200], "instructions": a["instructions"], "can": a["can"],
+            "model_id": a["model"], "schedule": "", "waiting": 0, "waiting_label": "", "reports": [],
+            "last": last, "running": bool(live and not live.done)}

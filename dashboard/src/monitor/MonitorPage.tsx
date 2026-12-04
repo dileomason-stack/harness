@@ -1,15 +1,19 @@
-// The Brain Monitor: home screen. Status on the left, the 3D brain in the middle, the access log on the right.
-import { Play, Search, X, Zap, ZapOff } from 'lucide-react'
+// The Map: the 3D brain fills the screen. On top of it: plan usage (top left), agent buttons (bottom), and a
+// project card when you click a project (actions for that project).
+import { Bot, GitBranch, Loader2, Play, Search, SquareTerminal, X, Zap, ZapOff } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { usePolling } from '../api'
 import { fmtTokens } from '../format'
-import { AccessLog } from './AccessLog'
 import { TopBar, type Page } from './TopBar'
 import { BrainSphere, type Attention, type BrainHandle, type Pick } from './BrainSphere'
 import { liveTabs, LOCAL, LONG, selectTab, type Tab } from './codeTabs'
 import { ACTION_COLOR } from './colors'
-import { ActorsPanel, BudgetPanel, LanesPanel, NeedsYouPanel, ProjectsPanel } from './Panels'
+import { PlanBar } from './QueuePage'
+import { WelcomePanel } from './WelcomePanel'
+import { timeAgo } from '../format'
 import type { Graph, LogEntry, Overview, ProjectRow } from './types'
+
+interface AgentCard { id: string; name: string; what: string; needs: null | 'project' | 'project+task' | 'posting' | 'wishlist'; wishlist?: string; waiting: number; running: boolean }
 
 const get = <T,>(path: string) => () => fetch(path).then((r) => r.json() as Promise<T>)
 
@@ -30,8 +34,6 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
   const [projectRows] = usePolling(get<ProjectRow[]>('/api/monitor/projects'), 10_000)
   const [toast, setToast] = useState<string | null>(null)
   const [lowPower, setLowPower] = useState(loadLowPower)
-  const [actorFilter, setActorFilter] = useState<string | null>(null)
-  const [fresh, setFresh] = useState<Set<string>>(new Set())
   const sphere = useRef<BrainHandle>(null)
   const seen = useRef<Set<string> | null>(null)
   const clock = useClock()
@@ -45,20 +47,12 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
     const added = log.filter((e) => !seen.current!.has(e.id))
     if (!added.length) return
     added.forEach((e, i) => { seen.current!.add(e.id); setTimeout(() => sphere.current?.fire(e), i * 140) })
-    setFresh(new Set(added.map((e) => e.id)))
   }, [log])
 
   // "Replay": re-fire the latest events, to see the brain light up without spending any usage.
   function replay() {
     const last = (log ?? []).slice(-16)
     last.forEach((e, i) => setTimeout(() => sphere.current?.fire(e), i * 220))
-  }
-
-  // Resume a Claude Code session in Terminal.
-  async function openSession(id: string) {
-    const res = await fetch(`/api/sessions/${id}/open`, { method: 'POST' }).then((r) => r.json()).catch(() => null)
-    setToast(res?.ok ? (res.working ? 'Opened in Terminal. Note: this session looks busy in another window.' : 'Opened in Terminal.') : 'Could not open that session.')
-    setTimeout(() => setToast(null), 4000)
   }
 
   function flash(msg: string) { setToast(msg); setTimeout(() => setToast(null), 4000) }
@@ -82,7 +76,8 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
   // Clicking something on the map takes you to it.
   function pick(p: Pick) {
     if (p.kind === 'note' && p.path) { store('brainOpen', p.path); onNavigate('brain'); return }
-    if (p.kind === 'project' || p.kind === 'file') { if (p.project) openCode(p.project); return }
+    if (p.kind === 'project') { setCard(p.project ?? null); return }  // a card with this project's actions
+    if (p.kind === 'file') { if (p.project) openCode(p.project); return }
     const a = p.actor
     if (!a) return
     if (a.kind === 'session') openCode(a.project, a.id)
@@ -91,6 +86,22 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
   }
 
   const actors = useMemo(() => overview?.actors ?? [], [overview])
+
+  // ---- Agents: one-click buttons along the bottom of the map ----
+  const [agents, refreshAgents] = usePolling(get<AgentCard[]>('/api/agents'), 4_000)
+  const [pickFor, setPickFor] = useState<AgentCard | null>(null)  // an agent waiting for you to pick a project
+  const [card, setCard] = useState<string | null>(null)            // the project card that's open
+  async function runAgent(a: AgentCard, project = '') {
+    if (a.needs === 'project' && !project) { setPickFor(pickFor?.id === a.id ? null : a); return }
+    if (a.needs === 'posting' || a.needs === 'project+task' || a.id === 'later') {  // needs typing: go to its page
+      store('agentOpen', a.id); onNavigate('agents'); return
+    }
+    setPickFor(null)
+    const res = await postJSON(`/api/agents/${a.id}/run`, { project, text: a.needs === 'wishlist' ? (a.wishlist ?? '') : '' })
+    const d = await res.json().catch(() => ({}))
+    flash(res.ok ? `${a.name} started${project ? ` on ${project}` : ''}. Results land on the Agents page.` : (d.detail ?? "Couldn't start it."))
+    refreshAgents()
+  }
   // What each project needs, for coloring the map. Most urgent wins: failed > needs you > working > quiet.
   const [tabs] = usePolling(() => (LOCAL ? fetch('/api/tabs').then((r) => r.json() as Promise<Tab[]>) : Promise.resolve([] as Tab[])), 3_000)
   const attention = useMemo(() => {
@@ -177,8 +188,7 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
 
   return (
     <div className="monitor flex h-full flex-col font-sans">
-      <TopBar active="home" onNavigate={onNavigate}>
-        <button onClick={() => onNavigate("home")} className="rounded-md border border-line px-2 py-0.5 text-dim hover:text-cyan">← Back to Home</button>
+      <TopBar active="map" onNavigate={onNavigate}>
         <span>ACTIVE <span className="text-bright">{overview?.active ?? 0}/2</span></span>
         <span>WEEK <span className="text-bright">{overview?.plan?.week ? `${Math.round(overview.plan.week.used * 100)}%` : '–'}</span></span>
         <span>NEW TOKENS <span className="text-bright">{fmtTokens(overview?.budget.today_new)}</span></span>
@@ -189,28 +199,25 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
         </button>
       </TopBar>
 
-      <div className="flex min-h-0 flex-1 gap-3 p-3">
-        {/* Left: status */}
-        <aside className="w-[290px] shrink-0 space-y-3 overflow-y-auto pr-1">
-          {overview && <>
-            <NeedsYouPanel items={overview.needs_you} onOpen={openSession}
-              onChange={(id) => { try { localStorage.setItem('changeOpen', id) } catch { /* ignore */ } onNavigate('changes') }}
-              onQueue={() => onNavigate('queue')} onShowcase={() => onNavigate('showcase')} />
-            <ActorsPanel actors={actors} selected={actorFilter} onOpen={openSession}
-              onSelect={(a) => setActorFilter(actorFilter === a.id ? null : a.id)} />
-            <BudgetPanel b={overview.budget} plan={overview.plan} />
-            <LanesPanel lanes={overview.lanes} actors={actors} />
-          </>}
-        </aside>
-
-        {/* Center: the brain */}
+      <div className="flex min-h-0 flex-1 p-3">
+        {/* The brain, full size */}
         <main className="relative min-w-0 flex-1 overflow-hidden rounded-xl border border-line bg-black">
           <BrainSphere ref={sphere} graph={graph} actors={sphereActors} lowPower={lowPower} log={log ?? []} attention={attention} onPick={pick} />
-          <div className="pointer-events-none absolute left-4 top-3 font-mono">
-            <div className="text-[10px] tracking-[0.25em] text-cyan">NEURAL MAP</div>
-            <div className="mt-0.5 text-[10px] text-dim">
+          <div className="absolute left-4 top-3 z-10 w-[250px] font-mono">
+            <div className="pointer-events-none text-[10px] tracking-[0.25em] text-cyan">NEURAL MAP</div>
+            <div className="pointer-events-none mt-0.5 whitespace-nowrap text-[10px] text-dim">
               {projectRows?.length ?? '–'} projects · {fileCount} files · {fmtTokens(lines)} lines · {overview?.notes ?? '–'} notes
             </div>
+            {/* Usage */}
+            <div className="mt-3 space-y-2.5 rounded-lg border border-line bg-black/55 p-3 backdrop-blur">
+              <PlanBar label="Week" w={overview?.plan?.week} />
+              <PlanBar label="5 hours" w={overview?.plan?.five_hour} />
+              <div className="flex items-baseline gap-3 border-t border-line pt-2">
+                <div><span className="text-base font-semibold text-bright">{fmtTokens(overview?.budget.today_new)}</span> <span className="text-[9px] uppercase tracking-wider text-dim">new today</span></div>
+                <div className="text-[10px] text-dim">{fmtTokens(overview?.budget.week_new)} this week</div>
+              </div>
+            </div>
+            <WelcomePanel />
           </div>
           <div className="absolute left-1/2 top-3 z-10 w-[min(320px,45%)] -translate-x-1/2 font-mono">
             <div className={`flex items-center gap-1.5 rounded-md border bg-black/60 px-2 py-1 backdrop-blur ${found ? 'border-cyan/60' : 'border-line'}`}>
@@ -246,7 +253,7 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
           <button onClick={replay} className="absolute right-3 top-3 flex items-center gap-1 rounded-md border border-line bg-black/40 px-2 py-1 font-mono text-[10px] text-dim backdrop-blur hover:text-cyan">
             <Play className="size-3" /> REPLAY
           </button>
-          <div className="pointer-events-none absolute right-4 top-11 font-mono text-[9px] text-dim/70">hover to see what happened · click to open · drag to rotate · / to search</div>
+          <div className="pointer-events-none absolute right-4 top-11 font-mono text-[9px] text-dim/70">hover to see what happened · click a project for its actions · drag to rotate · / to search</div>
           <div className="pointer-events-none absolute bottom-3 left-4 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[9px] text-dim">
             <span><span className="text-[#ff5d5d]">●</span> failed</span>
             <span><span className="text-[#fb8a3c]">●</span> needs you</span>
@@ -259,21 +266,69 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
               <span key={a}><span style={{ color: ACTION_COLOR[a] }}>━</span> {a.toLowerCase()}</span>
             ))}
           </div>
+
+          {/* Agents: one click to run (the ones that need typing open their page) */}
+          <div className="absolute bottom-10 left-1/2 z-10 -translate-x-1/2 font-mono">
+            {pickFor && (
+              <div className="mb-2 rounded-lg border border-cyan/40 bg-panel/95 p-2 backdrop-blur">
+                <div className="mb-1.5 flex items-center justify-between px-1 text-[10px] uppercase tracking-wider text-dim">
+                  {pickFor.name}: which project?
+                  <button onClick={() => setPickFor(null)} className="hover:text-cyan"><X className="size-3" /></button>
+                </div>
+                <div className="flex max-w-[560px] flex-wrap gap-1.5">
+                  {(projectRows ?? []).map((r) => (
+                    <button key={r.name} onClick={() => runAgent(pickFor, r.name)}
+                      className="rounded-md border border-line px-2 py-1 text-[11px] text-bright hover:border-cyan/60 hover:text-cyan">{r.name}</button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="flex items-center gap-1.5 rounded-xl border border-line bg-black/60 p-1.5 backdrop-blur">
+              <Bot className="mx-1 size-3.5 text-dim" />
+              {(agents ?? []).map((a) => (
+                <button key={a.id} onClick={() => runAgent(a)} disabled={a.running}
+                  title={a.what + (a.needs === 'posting' || a.needs === 'project+task' || a.id === 'later' ? ' (opens its page)' : '')}
+                  className={`flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-[11px] transition ${
+                    a.running ? 'border-[#4ade80]/50 text-[#4ade80]' : pickFor?.id === a.id ? 'border-cyan/60 text-cyan' : 'border-line text-bright hover:border-cyan/60 hover:text-cyan'}`}>
+                  {a.running ? <Loader2 className="size-3 animate-spin" /> : <Play className="size-3 opacity-60" />}
+                  {a.name}
+                  {a.waiting > 0 && <span className="rounded bg-[#fb8a3c]/20 px-1 text-[9px] text-[#fb8a3c]">{a.waiting}</span>}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Project card: click a project on the map */}
+          {card && (() => {
+            const r = (projectRows ?? []).find((x) => x.name === card)
+            const att = attention[card]
+            return (
+              <div className="absolute right-3 top-20 z-20 w-[300px] rounded-lg border border-cyan/40 bg-panel/95 p-3 font-mono shadow-xl backdrop-blur">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="text-[14px] font-semibold text-bright">{card}</div>
+                  <button onClick={() => setCard(null)} className="text-dim hover:text-cyan"><X className="size-3.5" /></button>
+                </div>
+                {r && <div className="mt-1 space-y-1 text-[10.5px] text-dim">
+                  {r.branch && <div className="flex items-center gap-1"><GitBranch className="size-3" />{r.branch}
+                    {!!r.changes && <span className="ml-1 rounded bg-[#ffb020]/15 px-1 text-[#ffb020]">{r.changes} uncommitted</span>}
+                    {r.open_sessions > 0 && <span className="ml-1 rounded bg-cyan/10 px-1 text-cyan">{r.open_sessions} open</span>}</div>}
+                  {r.last_commit && <div className="line-clamp-2 text-bright/80">{r.last_commit}</div>}
+                  {r.last_activity && <div>active {timeAgo(r.last_activity)}</div>}
+                </div>}
+                {att && att.level !== 'quiet' && <div className="mt-2 text-[10.5px] text-[#fb8a3c]">{att.why.join(' · ')}</div>}
+                <div className="mt-3 grid grid-cols-2 gap-1.5 text-[11px]">
+                  <button onClick={() => { setCard(null); openCode(card) }}
+                    className="col-span-2 flex items-center justify-center gap-1.5 rounded-md bg-cyan px-2 py-1.5 font-semibold text-black"><SquareTerminal className="size-3.5" />Open chat</button>
+                  {(agents ?? []).filter((a) => a.needs === 'project').map((a) => (
+                    <button key={a.id} onClick={() => runAgent(a, card)} disabled={a.running}
+                      className="rounded-md border border-line px-2 py-1.5 text-bright hover:border-cyan/60 hover:text-cyan disabled:opacity-50">{a.running ? 'Running…' : a.name}</button>
+                  ))}
+                </div>
+              </div>
+            )
+          })()}
         </main>
 
-        {/* Right: projects + access log */}
-        <aside className="flex w-[400px] shrink-0 flex-col gap-3">
-          <div className="max-h-[38%] shrink-0 overflow-y-auto">
-            <ProjectsPanel rows={projectRows ?? []} onReleaseCheck={async (name) => {
-              const res = await fetch('/api/agents/release-check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project: name }) })
-              setToast(res.ok ? `Release check started for ${name}. Results land in Brain → Release checks.` : (await res.json().catch(() => ({}))).detail ?? 'Could not start it.')
-              setTimeout(() => setToast(null), 5000)
-            }} />
-          </div>
-          <div className="min-h-0 flex-1">
-            <AccessLog entries={log ?? []} fresh={fresh} actor={actorFilter} setActor={setActorFilter} />
-          </div>
-        </aside>
         {toast && (
           <div className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-cyan/40 bg-panel px-4 py-2 font-mono text-xs text-cyan shadow-lg">
             {toast}

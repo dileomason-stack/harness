@@ -68,12 +68,13 @@ body {
 /* Terminal scrollbar hidden so the fit addon doesn't reserve a gap on the right */
 .monitor .xterm .xterm-viewport { scrollbar-width: none; }
 .monitor .xterm .xterm-viewport::-webkit-scrollbar { display: none; width: 0; }
-/* Dictation shows its text in xterm's composition box. xterm puts it at the cursor (the bottom line) with a fixed
-   one-line height, so wrapped text fell below the edge and vanished. Pin it to the bottom of the terminal, full
-   width, growing upward. */
-.monitor .xterm .composition-view { white-space: pre-wrap; word-break: break-word; left: 8px !important; right: 8px;
-  top: auto !important; bottom: 6px; height: auto !important; max-width: none; max-height: 45%; overflow-y: auto;
-  padding: 4px 8px; border: 1px solid rgba(62,232,255,0.5); border-radius: 6px; background: #0a121a; color: #e3f4fa; z-index: 10; }
+/* Dictation: xterm's own preview box never shows Mac dictation text, so CodePage draws .dict-preview instead
+   (pinned to the terminal's bottom, full width, growing upward). */
+.monitor .xterm .composition-view { display: none !important; }
+.monitor .dict-preview { display: none; position: absolute; left: 6px; right: 6px; bottom: 6px; z-index: 20; max-height: 45%;
+  overflow-y: auto; white-space: pre-wrap; word-break: break-word; padding: 6px 10px; border: 1px solid rgba(62,232,255,0.55);
+  border-radius: 6px; background: #0a121a; color: #e3f4fa; font-family: var(--font-mono); font-size: 14px; line-height: 1.45;
+  box-shadow: 0 -4px 16px rgba(0,0,0,0.5); pointer-events: none; }
 .monitor .xterm .xterm-helper-textarea { width: 1px !important; height: 1px !important; white-space: nowrap; overflow: hidden; }
 .monitor .xterm, .monitor .xterm .xterm-screen { overflow: clip; }
 .brain-labels { position: absolute; inset: 0; pointer-events: none; }

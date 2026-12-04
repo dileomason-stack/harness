@@ -1,10 +1,9 @@
-// The dashboard: 6 tabs (Home, Houses, Code, Ask, Agents, Brain), the 3D map (opened from Home), and a phone screen.
+// The dashboard: Map (the start page), Code, Houses, Ask, Agents, Brain, and a phone screen.
 import { useEffect, useState } from 'react'
 import { AgentsPage } from './monitor/AgentsPage'
 import { AskPage } from './monitor/AskPage'
 import { BrainPage } from './monitor/BrainPage'
 import { CodePage } from './monitor/CodePage'
-import { HomePage } from './monitor/HomePage'
 import { HousesPage } from './monitor/HousesPage'
 import { MonitorPage } from './monitor/MonitorPage'
 import { PhonePage } from './monitor/PhonePage'
@@ -23,17 +22,16 @@ export default function App() {
 
   function navigate(p: Page) {
     if (OLD_PAGES[p]) return openAgent(OLD_PAGES[p], setView)
-    setView(p === 'monitor' ? 'home' : p)
+    setView(p === 'monitor' || p === 'home' ? 'map' : p)
   }
 
   if (phone) return <PhonePage onDesktop={() => setPhone(false)} />
   let page
-  if (view === 'map') page = <MonitorPage onNavigate={navigate} />
-  else if (view === 'houses') page = <HousesPage onNavigate={navigate} />
+  if (view === 'houses') page = <HousesPage onNavigate={navigate} />
   else if (view === 'code') page = <CodePage onNavigate={navigate} />
   else if (view === 'ask') page = <AskPage onNavigate={navigate} />
   else if (view === 'agents') page = <AgentsPage onNavigate={navigate} />
   else if (view === 'brain') page = <BrainPage onNavigate={navigate} />
-  else page = <HomePage onNavigate={navigate} />
+  else page = <MonitorPage onNavigate={navigate} />
   return <div className="flex h-full overflow-hidden"><Sidebar view={view} onNavigate={navigate} /><div className="min-w-0 flex-1 overflow-clip">{page}</div></div>
 }

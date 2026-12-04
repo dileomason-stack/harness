@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -32,7 +33,7 @@ from pydantic import BaseModel, Field
 
 from . import todo
 from .brain import project_note
-from .config import HARNESS_ROOT
+from .config import HARNESS_ROOT, PROJECTS_DIR
 from .manager import MAX_CONCURRENT, RunManager, TooManyRuns, load_items, read_meta
 from .projects import Project, discover_projects, get_project
 from .runner import PROFILES, RunConfig, list_runs
@@ -73,6 +74,26 @@ def projects():
         last_run.setdefault(m["project"], m.get("started_at"))
     return [{"name": p.name, "is_git": p.is_git, "has_note": project_note(p.name) is not None,
              "last_run": last_run.get(p.name)} for p in discover_projects()]
+
+
+class NewProject(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+@app.post("/api/projects")
+def projects_new(req: NewProject, request: Request):
+    """A new, empty project: a folder in ~/Developer with git set up, ready for a Code chat."""
+    _local_only(request.headers.get("host"))
+    name = re.sub(r"\s+", "-", req.name.strip())
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+        raise HTTPException(400, "Use letters, numbers, dashes or underscores (spaces become dashes).")
+    path = PROJECTS_DIR / name
+    if any(p.name.lower() == name.lower() for p in PROJECTS_DIR.iterdir()):
+        raise HTTPException(409, f"There's already a project called {name}.")
+    path.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=path, capture_output=True, timeout=20)
+    (path / "README.md").write_text(f"# {name}\n")
+    return {"name": name}
 
 
 @app.get("/api/runs")
@@ -1105,6 +1126,61 @@ def todo_done(req: TodoDone):
     return {"items": todo.items()}
 
 
+# ---------- Thoughts from your phone, and "where was I?" (inbox.py, recap.py) ----------
+
+from . import inbox, recap  # noqa: E402
+
+
+class ThoughtMove(BaseModel):
+    project: str = Field(min_length=1, max_length=120)
+
+
+@app.get("/api/inbox")
+def inbox_list():
+    return inbox.listing()
+
+
+@app.post("/api/inbox/check")
+def inbox_check():
+    return {"added": inbox.check(), **inbox.listing()}
+
+
+@app.post("/api/inbox/seen")
+def inbox_seen():
+    inbox.mark_seen()
+    return inbox.listing()
+
+
+@app.post("/api/inbox/{tid}/move")
+def inbox_move(tid: str, req: ThoughtMove):
+    inbox.move(tid, req.project)
+    return inbox.listing()
+
+
+@app.delete("/api/inbox/{tid}")
+def inbox_delete(tid: str):
+    inbox.remove(tid)
+    return inbox.listing()
+
+
+@app.get("/api/recap")
+def recap_get():
+    return {"recap": recap.current(), "working": recap.working()}
+
+
+@app.post("/api/recap/refresh")
+def recap_refresh():
+    import threading
+    threading.Thread(target=recap.refresh, daemon=True).start()
+    return {"recap": recap.current(), "working": True}
+
+
+@app.post("/api/recap/dismiss")
+def recap_dismiss():
+    recap.dismiss()
+    return {"recap": recap.current(), "working": recap.working()}
+
+
 @app.post("/api/command")
 def command_decide(req: CommandText):
     """Decide what to do. Runs it straight away unless it needs your OK (then the dashboard asks)."""
@@ -1149,6 +1225,31 @@ def agents_list():
     return agents.cards(manager)
 
 
+@app.post("/api/agents/mine")
+def agents_save(body: dict):
+    """Make a new agent of your own, or change one (send its id)."""
+    try:
+        return agents.save_custom(body)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/agents/mine/{agent_id}")
+def agents_delete(agent_id: str):
+    agents.delete_custom(agent_id)
+    return {"ok": True}
+
+
+@app.post("/api/agents/{agent_id}/extra")
+def agents_extra(agent_id: str, body: dict):
+    """Your extra instructions for a built-in agent, added to its prompt every run."""
+    try:
+        agents.set_extra(agent_id, str(body.get("text", "")))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
 @app.post("/api/agents/{agent_id}/run")
 def agents_run(agent_id: str, req: AgentRun):
     """Run one agent from its card."""
@@ -1174,7 +1275,24 @@ def agents_run(agent_id: str, req: AgentRun):
         elif agent_id == "house_hunter":
             cfg = agents.house_config(req.text)
         else:
-            raise HTTPException(404, "No such agent.")
+            mine = next((a for a in agents.custom_agents() if a["id"] == agent_id), None)
+            if not mine:
+                raise HTTPException(404, "No such agent.")
+            prompt = agents.custom_prompt(mine, req.text)
+            if mine["can"] == "edit":
+                if not req.project:
+                    raise HTTPException(400, "Pick a project.")
+                return launch(LaunchRequest(project=req.project, prompt=prompt, model=mine["model"], edit=True,
+                                            max_turns=30, token_budget=400_000))
+            if mine["can"] == "read":
+                if not req.project:
+                    raise HTTPException(400, "Pick a project.")
+                cfg = RunConfig(project=get_project(req.project), prompt=prompt, model=mine["model"], max_turns=25,
+                                profile="read", token_budget=350_000, use_brain=True)
+            else:
+                cfg = RunConfig(project=get_project("ask"), prompt=prompt, model=mine["model"], max_turns=25,
+                                profile="ask", token_budget=350_000, use_brain=True)
+        cfg = agents.with_extra(agent_id, cfg)
     except ValueError as e:
         raise HTTPException(400, str(e))
     try:
@@ -1277,9 +1395,13 @@ class TabOpen(BaseModel):
 @app.get("/api/tabs")
 def tabs_list(request: Request):
     _local_only(request.headers.get("host"))
+    from . import naming
     out = []
     for t in terminals.listing():
         s = sessions.find(t["session_id"])
+        if s and t["alive"] and not t["named"]:  # no name from you: pick a short, plain one
+            naming.maybe_name(t["id"], t["session_id"], t["project"], s.prompts, s.prompt_count, s.title or "",
+                              terminals.auto_name)
         term = terminals.by_session(t["session_id"]) if (s and t["alive"]) else None
         out.append(t | {"status": s.status() if (s and t["alive"]) else ("closed" if not t["alive"] else "new"),
                         "label": s.label if s else "", "context": s.context if s else 0,
@@ -1305,9 +1427,9 @@ def tabs_open(req: TabOpen, request: Request):
         if sessions.terminal_process_for(s):
             raise HTTPException(409, "That chat is still open in Terminal. Quit it there first (or keep using it there).")
         t = terminals.open_tab(project.name, Path(s.cwd) if s.cwd and Path(s.cwd).is_dir() else project.path,
-                               title=req.title or s.label, resume=req.session_id)
+                               title=req.title, resume=req.session_id)
     else:
-        t = terminals.open_tab(project.name, project.path, title=req.title or project.name)
+        t = terminals.open_tab(project.name, project.path, title=req.title)
     return t.info()
 
 
@@ -1390,6 +1512,24 @@ def tabs_rename(tid: str, body: dict, request: Request):
     if tid not in terminals.tabs:
         raise HTTPException(404, "No such tab.")
     terminals.rename(tid, str(body.get("title", "")))
+    return {"ok": True}
+
+
+class TypeText(BaseModel):
+    text: str
+
+
+@app.post("/api/tabs/{tid}/type")
+def tabs_type(tid: str, req: TypeText, request: Request):
+    """Put text into a chat's prompt (as a paste, not sent): "Send to another chat" in the Code tab."""
+    _local_only(request.headers.get("host"))
+    origin = (request.headers.get("origin") or "").split("://", 1)[-1].rsplit(":", 1)[0]
+    if origin and origin not in LOCAL_HOSTS:
+        raise HTTPException(403, "Only the dashboard on this Mac can type into a chat.")
+    t = terminals.tabs.get(tid)
+    if not t or not t.alive:
+        raise HTTPException(404, "That chat isn't open.")
+    t.write("\x1b[200~" + req.text.replace("\x1b", "") + "\x1b[201~")
     return {"ok": True}
 
 

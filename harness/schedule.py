@@ -127,6 +127,12 @@ def keep_running(manager, every: float = 60) -> None:
             except Exception:
                 pass
             try:
+                from . import inbox, recap
+                recap.on_tick()  # "where was I?" after the Mac wakes up
+                threading.Thread(target=inbox.check, daemon=True).start()  # thoughts from your phone
+            except Exception:
+                pass
+            try:
                 from . import notify
                 notify.house_reminders()  # a ping 2 hours before a showing you're going to
             except Exception:

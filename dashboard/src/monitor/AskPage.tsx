@@ -89,7 +89,9 @@ export function AskPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
     () => fetch('/api/threads?project=Ask').then((r) => r.json() as Promise<ThreadSummary[]>), 3000)
   const [selected, setSelected] = useState<string | null>(loadSelected)
   const [detail, setDetail] = useState<ThreadDetail | null>(null)
-  const [text, setText] = useState('')
+  // Text sent here from a Code chat ("Send to… Ask") starts a new question.
+  const [text, setText] = useState(() => { try { return localStorage.getItem('askDraft') ?? '' } catch { return '' } })
+  useEffect(() => { try { localStorage.removeItem('askDraft') } catch { /* ignore */ } }, [])
   const [model, setModel] = useState<string>('auto')
   const [privateMode, setPrivateMode] = useState(false)
   const [available, setAvailable] = useState<{ ollama: { available: boolean }} | null>(null)

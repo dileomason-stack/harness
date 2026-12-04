@@ -39,6 +39,8 @@ class Session:
     title: str = ""
     first_prompt: str = ""
     last_prompt: str = ""
+    prompts: list[str] = field(default_factory=list)  # what you asked, oldest first (first 12, for naming the chat)
+    prompt_count: int = 0
     cwd: str = ""
     branch: str = ""
     model: str = ""
@@ -117,6 +119,9 @@ def _process(s: Session, e: dict) -> None:
         if text:
             s.first_prompt = s.first_prompt or text[:200]
             s.last_prompt = text[:200]
+            s.prompt_count += 1
+            if len(s.prompts) < 12:
+                s.prompts.append(text[:400])
             s.turn_ended = False
             s.pending.clear()
             s.failed = False

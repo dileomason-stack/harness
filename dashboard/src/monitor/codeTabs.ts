@@ -1,7 +1,7 @@
 // Shared by the sidebar (the list of chats) and the Code page (the terminals).
 import { useEffect, useState } from 'react'
 
-export interface Tab { id: string; project: string; title: string; session_id: string; alive: boolean; status: string; label: string; context: number; asking?: boolean; failed?: boolean }
+export interface Tab { id: string; project: string; title: string; named?: boolean; session_id: string; alive: boolean; status: string; label: string; context: number; asking?: boolean; failed?: boolean }
 
 export const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 
@@ -18,9 +18,11 @@ export function state(t: Tab): { color: string; text: string; pulse?: boolean } 
 export function liveTabs(tabs: Tab[] | null): { list: Tab[]; names: Record<string, string> } {
   const list = (tabs ?? []).filter((t) => t.alive)
   const seen: Record<string, number> = {}
+  // A chat's name: yours, or a short one picked for you from what you asked (until then, its project).
   const names = Object.fromEntries(list.map((t) => {
-    seen[t.project] = (seen[t.project] ?? 0) + 1
-    return [t.id, seen[t.project] > 1 ? `${t.project} ${seen[t.project]}` : t.project]
+    const base = t.title && t.title !== t.project ? t.title : t.project
+    seen[base] = (seen[base] ?? 0) + 1
+    return [t.id, seen[base] > 1 ? `${base} ${seen[base]}` : base]
   }))
   return { list, names }
 }
@@ -43,4 +45,27 @@ export function useSelectedTab(): string | null {
     return () => window.removeEventListener(EVENT, on)
   }, [])
   return id
+}
+
+// The grid in the Code page: whether it's on, and which chats you picked for it. Shared with the sidebar.
+const GRID_ON = 'codeLayout', GRID_CHATS = 'codeGridChats', GRID_EVENT = 'harness:code-grid'
+export const MAX_PANES = 6
+function readGrid(): { on: boolean; ids: string[] } {
+  try { return { on: localStorage.getItem(GRID_ON) === 'grid', ids: JSON.parse(localStorage.getItem(GRID_CHATS) ?? '[]') } } catch { return { on: false, ids: [] } }
+}
+export function setGrid(change: { on?: boolean; ids?: string[] }) {
+  try {
+    if (change.on !== undefined) localStorage.setItem(GRID_ON, change.on ? 'grid' : 'single')
+    if (change.ids) localStorage.setItem(GRID_CHATS, JSON.stringify(change.ids.slice(0, MAX_PANES)))
+  } catch { /* ignore */ }
+  window.dispatchEvent(new Event(GRID_EVENT))
+}
+export function useGrid(): { on: boolean; ids: string[] } {
+  const [g, setG] = useState(readGrid)
+  useEffect(() => {
+    const on = () => setG(readGrid())
+    window.addEventListener(GRID_EVENT, on)
+    return () => window.removeEventListener(GRID_EVENT, on)
+  }, [])
+  return g
 }

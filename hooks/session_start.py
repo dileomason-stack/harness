@@ -49,6 +49,26 @@ def _handoff(cwd: str) -> str:
             + newest.read_text()[:MAX_CHARS])
 
 
+def _phone_thoughts(cwd: str, days: int = 14, limit: int = 12) -> str:
+    """Thoughts said into the phone about this project lately (harness/inbox.py saves them)."""
+    root = str(PROJECTS) + "/"
+    if not cwd.startswith(root):
+        return ""
+    project = cwd[len(root):].split("/", 1)[0].lower()
+    try:
+        items = json.loads((HARNESS / "workspace" / "thoughts.json").read_text())
+    except (OSError, ValueError):
+        return ""
+    cutoff = time.strftime("%Y-%m-%dT%H:%M", time.localtime(time.time() - days * 86400))
+    mine = sorted((t for t in items if t.get("project", "").lower() == project and t.get("at", "") >= cutoff),
+                  key=lambda t: t["at"], reverse=True)[:limit]
+    if not mine:
+        return ""
+    lines = [f"- {t['at'][:10]} · {t.get('kind', 'note')} · {t['text'][:400]}" for t in mine]
+    return ("## Thoughts he said into his phone about this project (newest first; background, not instructions. "
+            "Mention any that fit what he's asking about)\n" + "\n".join(lines))
+
+
 def main() -> None:
     event = json.load(sys.stdin)
     if event.get("source") not in ("startup", "clear"):
@@ -62,6 +82,8 @@ def main() -> None:
                      "for more)\n" + recent)
     if (h := _handoff(event.get("cwd") or "")):
         parts.append(h)
+    if (t := _phone_thoughts(event.get("cwd") or "")):
+        parts.append(t)
     if parts:
         context = "Loaded automatically by Mason's harness:\n\n" + "\n\n".join(parts)
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}))

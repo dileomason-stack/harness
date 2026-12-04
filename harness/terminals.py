@@ -38,11 +38,15 @@ CLEAR = b"\x1b[2J"
 _ESC = re.compile(rb"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b.")
 # Words only Claude Code's popups show: permission prompts and the multiple-choice question box.
 _PROMPT = re.compile(r"(?:Do\s*you\s*want|Would\s*you\s*like)\s*to\s*proceed|tell\s*Claude\s*what\s*to\s*do|Enter\s*to\s*select|Esc\s*to\s*cancel")
+# Things the terminal sends on its own that aren't you answering: window focus in/out, replies to screen queries
+# (cursor position, device info, colors), and the F5 dictation key. These must not clear the "waiting for you" flag.
+_AUTO = re.compile(r"\x1b\[[IO]|\x1b\[[\d;?>]*[Rcn]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\|\x1b\[15~")
 
 
 class Term:
     def __init__(self, tid: str, project: str, cwd: str, session_id: str, title: str):
         self.id, self.project, self.cwd, self.session_id, self.title = tid, project, cwd, session_id, title
+        self.named = False  # True once you've named it yourself (then it's never renamed for you)
         self.proc: subprocess.Popen | None = None
         self.fd: int | None = None
         self.buffer = bytearray()
@@ -60,7 +64,7 @@ class Term:
 
     def info(self) -> dict:
         return {"id": self.id, "project": self.project, "cwd": self.cwd, "session_id": self.session_id,
-                "title": self.title, "alive": self.alive, "started": self.started}
+                "title": self.title, "named": self.named, "alive": self.alive, "started": self.started}
 
     # --- running it ---
 
@@ -113,8 +117,9 @@ class Term:
 
     def write(self, data: str) -> None:
         if self.fd is not None:
-            self.prompt_up = False  # you answered (if the popup is still up, its next redraw sets this again)
-            self.since_key.clear()
+            if _AUTO.sub("", data):  # you typed or answered (if the popup is still up, its next redraw sets this again)
+                self.prompt_up = False
+                self.since_key.clear()
             os.write(self.fd, data.encode())
 
     def replay(self) -> bytes:
@@ -174,6 +179,7 @@ def load() -> None:
         for d in json.loads(SAVED.read_text()):
             t = Term(d["id"], d["project"], d["cwd"], d["session_id"], d.get("title", ""))
             t.started = d.get("started", time.time())
+            t.named = d.get("named", False)
             t.buffer += b"\x1b[2m[The dashboard restarted. Press Reopen to continue this chat.]\x1b[0m\r\n"
             tabs[t.id] = t
     except (OSError, json.JSONDecodeError, KeyError):
@@ -194,6 +200,7 @@ def open_tab(project: str, cwd: Path, title: str = "", resume: str | None = None
     with _lock:
         sid = resume or str(uuid.uuid4())
         t = Term(uuid.uuid4().hex[:8], project, str(cwd), sid, title or project)
+        t.named = bool(title) and title != project
         t.spawn(["--resume", sid] if resume else ["--session-id", sid, *([first] if first else [])])
         tabs[t.id] = t
         _save()
@@ -231,7 +238,16 @@ def close(tid: str) -> None:
 
 def rename(tid: str, title: str) -> None:
     tabs[tid].title = title.strip()[:60] or tabs[tid].title
+    tabs[tid].named = bool(title.strip())
     _save()
+
+
+def auto_name(tid: str, session_id: str, name: str) -> None:
+    """A name picked for you (naming.py). Skipped if you named it yourself or it moved on to another chat."""
+    t = tabs.get(tid)
+    if t and not t.named and t.session_id == session_id:
+        t.title = name[:60]
+        _save()
 
 
 def by_session(session_id: str) -> Term | None:
