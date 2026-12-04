@@ -2,9 +2,6 @@
 
   - Bug hunter (Sonnet, read-only): reads a project's recent changes and lists likely bugs before users
     find them. Saved to brain/reports/<date>-bugs-<project>.md.
-  - House hunter (Sonnet, web only): searches rental listings in San Luis Obispo that match his saved
-    wishlist (3+ bedrooms, walk/bike to Cal Poly), ranks them, and marks which are new since last time.
-    Saved to brain/housing/<date>-search.md; the wishlist lives in brain/housing/wishlist.md.
   - Application helper (Sonnet): give it a job posting (pasted text, a link, or a screenshot) and it
     writes résumé bullets, a short cover letter and interview prep from his real projects, with
     [placeholders] for anything it doesn't know. Saved to brain/applications/<date>-<company>.md.
@@ -26,7 +23,6 @@ from .runner import RunConfig, list_runs
 
 BUG_MARK = "Bug hunt for "
 APP_MARK = "Application help: "
-HOUSE_MARK = "House hunt: "
 
 
 # ---------- Bug hunter ----------
@@ -119,203 +115,6 @@ Write markdown:
                      token_budget=250_000, use_brain=True)
 
 
-# ---------- House hunter ----------
-
-WISHLIST = BRAIN_DIR / "housing" / "wishlist.md"
-DEFAULT_WISHLIST = """Renting a house in San Luis Obispo, CA, with friends.
-- At least 3 bedrooms
-- Walk or bike to Cal Poly: ideally under 2 miles from campus, on a reasonable bike route
-- Budget: [not set yet, total per month]
-- Lease for NEXT school year: starts summer 2027 (June to August); school starts in August, so be in by then
-- Not interested in anything that has to start now
-- Nice to have: parking, laundry in unit, yard"""
-
-
-def wishlist() -> str:
-    return WISHLIST.read_text().strip() if WISHLIST.exists() else DEFAULT_WISHLIST
-
-
-UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
-CALWEST_LIST = ("https://californiawestinc.appfolio.com/listings/listings"
-                "?filters%5Bbedrooms%5D=3&filters%5Bcities%5D%5B%5D=San+Luis+Obispo")
-CALWEST_SHOWTIMES = "https://www.california-west.com/rentals_slo_showtimes.php"
-CRAIGSLIST = "https://slo.craigslist.org/search/apa?min_bedrooms=3&postal=93407&search_distance=4"
-
-
-EXTRA_SOURCES = [  # (name, url, how much text to hand the agent): pages that open without a login
-    ("Zumper, 3-bed houses", "https://www.zumper.com/houses-for-rent/san-luis-obispo-ca/3-beds", 9_000),
-    ("Cal Poly off-campus housing board", "https://findoffcampushousing.calpoly.edu/listing", 14_000),
-    ("Uloop (Cal Poly), 3-bedroom", "https://calpoly.uloop.com/housing/index.php/3-bedroom-apartments", 9_000),
-]
-
-
-def _get(url: str) -> str:
-    import ssl
-    import urllib.request
-
-    import certifi
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=20, context=ssl.create_default_context(cafile=certifi.where())) as r:
-        return r.read().decode("utf-8", "replace")
-
-
-def _text(page: str) -> str:
-    import html
-    page = re.sub(r"(?s)<(script|style).*?</\1>", "", page)
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", page))).strip()
-
-
-def _prefetch() -> str:
-    """Read the pages that always matter here ourselves, so the agent's turns go to everything else."""
-    out = []
-    try:  # Cal West: every 3+ bedroom SLO listing, with lease dates; and the links to each
-        page = _get(CALWEST_LIST)
-        links = list(dict.fromkeys(re.findall(r'href="(/listings/detail/[0-9a-f-]+)"', page)))
-        text = _text(page)
-        text = text[text.find("RENT"):] if "RENT" in text else text
-        out.append("--- Cal West listings (3+ bd, SLO) ---\n" + text[:30_000]
-                   + "\nDetail links, in the same order: " + " ".join("https://californiawestinc.appfolio.com" + l for l in links))
-    except Exception as e:
-        out.append(f"--- Cal West listings: couldn't load ({e}); try {CALWEST_LIST} yourself ---")
-    try:  # Cal West: the full list of upcoming SLO showings (they post the coming week on Fridays)
-        t = _text(_get(CALWEST_SHOWTIMES))
-        i = t.find("Showing:")
-        j = t.find("SLO Office Showings", i)
-        out.append("--- Cal West SLO showings (next week or so) ---\n" + (t[max(0, i - 40):j if j > 0 else i + 4000]))
-    except Exception as e:
-        out.append(f"--- Cal West showings: couldn't load ({e}) ---")
-    try:  # Craigslist: 3+ bd within 4 miles of Cal Poly
-        page = _get(CRAIGSLIST)
-        items = re.findall(r'(?s)<li class="cl-static-search-result".*?href="([^"]+)".*?class="title">(.*?)</div>'
-                           r'.*?class="price">(.*?)</div>(?:.*?class="location">\s*(.*?)\s*</div>)?.*?</li>', page)
-        out.append("--- Craigslist, 3+ bd within 4 mi of Cal Poly (title | price | area | link) ---\n"
-                   + "\n".join(f"{t} | {pr} | {loc} | {u}" for u, t, pr, loc in items[:60]))
-    except Exception as e:
-        out.append(f"--- Craigslist: couldn't load ({e}); try {CRAIGSLIST} yourself ---")
-    for name, url, cap in EXTRA_SOURCES:  # other sites: a page that fails is skipped, never fatal
-        try:
-            out.append(f"--- {name} ({url}) ---\n" + _text(_get(url))[:cap])
-        except Exception as e:
-            out.append(f"--- {name}: couldn't load ({e}); try {url} yourself ---")
-    return "\n\n".join(out)
-
-
-def _seen_listings() -> list[str]:
-    """Listing links from earlier searches, so the new report can mark what's new."""
-    folder = WISHLIST.parent
-    links: list[str] = []
-    for p in sorted(folder.glob("*-search*.md"), reverse=True)[:6]:
-        links += re.findall(r"https?://[^\s)\]>]+", p.read_text())
-    return list(dict.fromkeys(links))[:80]
-
-
-def house_config(wish: str = "") -> RunConfig:
-    wish = wish.strip() or wishlist()
-    WISHLIST.parent.mkdir(parents=True, exist_ok=True)
-    WISHLIST.write_text(wish + "\n")  # what you typed last time is the form's starting point next time
-    seen = _seen_listings()
-    from . import houses
-    passed = [h["address"] for h in houses.listing() if h.get("status") == "passed"]
-    prompt = f"""{HOUSE_MARK}find houses for Mason in San Luis Obispo.
-
-=== WHAT HE WANTS ===
-{wish}
-
-=== ALREADY LOADED FOR YOU (today's copies; don't fetch these list pages again) ===
-{_prefetch()}
-
-=== WHERE TO LOOK (in this order; these pages open fine with WebFetch) ===
-Turn budget: the Cal West list above already has the dates and prices, so only open a Cal West detail page for
-your top 3 or so (parking/laundry). Save most of your turns for Craigslist posts, Zillow and the other managers:
-a good report covers several sources, not just Cal West.
-
-1. California West (Cal West), the big SLO student-rental manager. Office (805) 543-9119, slo@california-west.com.
-   - Listings, already filtered to 3+ bedrooms in SLO (shows the lease start date, e.g. "Available 8/6/27"):
-     https://californiawestinc.appfolio.com/listings/listings?filters%5Bbedrooms%5D=3&filters%5Bcities%5D%5B%5D=San+Luis+Obispo
-   - This week's showings (they post the coming week on Fridays): https://www.california-west.com/ (front page,
-     "SLO Office Showings") and https://www.california-west.com/rentals_slo_showtimes.php
-2. Other SLO managers that use AppFolio have the same kind of page at https://<name>.appfolio.com/listings/listings.
-   Find them with WebSearch (e.g. "appfolio.com/listings San Luis Obispo") and check any that turn up.
-3. Craigslist (list above): skip anything that's available now or not 3+ bedrooms in SLO. Open the promising posts
-   (especially ones mentioning 2027 or summer dates) for the lease date and contact. Look in the post text
-   for a phone number or email; Craigslist hides some behind a button, so say "reply through Craigslist" if none.
-4. Zillow blocks direct reading: use WebSearch (e.g. site:zillow.com San Luis Obispo 3 bedroom house rent 2027) and
-   use what the results show. Same for Apartments.com / Redfin if they refuse.
-5. Zumper, the Cal Poly off-campus board and Uloop are already loaded above (some entries are apartments or have
-   dates that are too early; filter them against the wishlist). Check the rest through WebSearch: HotPads, Homes.com,
-   Compass, RentCafe, ApartmentFinder and Apartments.com (all refuse direct reading), and the SLO managers (Farrell
-   Smyth https://www.farrellsmyth.com, Haven Properties, Mid-State, SLORIGHT, Patrick Smith, Rental Solutions).
-6. Discover more: search for SLO property managers and rental sites not named here ("San Luis Obispo property
-   management student rentals", "SLO houses for rent summer 2027"). Open any real manager's listings page. At the
-   end of your report add a line "New sources to add:" naming any good site or manager you found that isn't above.
-Facebook (Marketplace and the SLO / Cal Poly housing groups) needs a login, so you can't see it; skip it.
-If a page won't load, move on; don't burn turns retrying.
-
-Distance: Cal Poly is at the north end of SLO (Grand Ave / Highland Dr entrances). Walk/bike-friendly areas include
-Alta Vista, Monterey Heights, the Foothill Blvd / Ferrini area, Cerro Romauldo, downtown and the Mill St / Murray St area.
-Farther but bikeable: Laguna Lake, south of downtown, Johnson Ave. Estimate miles to campus from the address or cross
-streets; say "about" and never invent an address.
-
-Timing matters: he wants a lease that STARTS next summer (see the wishlist), not now. Places available now or this
-winter are useless to him; leave them out. Look for lease dates like 6/27, 7/27, 8/27 or "2027-28 school year".
-If few are listed yet, say so plainly and keep the list short rather than padding it.
-
-Contact info matters most: Mason will CALL, because messages on Zillow/Craigslist often go unread. For every place,
-find who manages it and their phone number (and email if shown). If the listing has no number, look up the
-management company's office number on its own website. Never guess or make up a number; write "not found" instead.
-
-Only real, currently listed places you actually saw. Never make up a price, address or link. If the budget isn't set,
-show a range and note it.
-
-=== LISTINGS FROM EARLIER SEARCHES ===
-{chr(10).join(seen) or '(none: this is the first search)'}
-Mark anything not in that list as NEW.
-
-=== MASON ALREADY SAID NO TO THESE (leave them out of the report and the JSON) ===
-{chr(10).join(passed) or '(none)'}
-
-Write markdown:
-# House hunt · {date.today():%b %d}
-## Showings this week
-(Cal West's posted showings, plus any others you found, ONLY for places on your list below: day, time, address.
-Showings are short and they don't wait for latecomers. "None posted for these yet" if so)
-## Best matches
-(up to 10, best first, from all sources. Each: **address or cross streets**, beds/baths, price per month and per person,
-about how far from Cal Poly and by bike in minutes, lease start date (must be summer), one line on why it's good or
-the catch, NEW if new, **Call: company, phone, email**, and the link)
-## Close, but
-(up to 4 that miss one thing, e.g. 2 bedrooms + a den, or 3 miles out; say what they miss)
-## Market check
-(2-3 lines: what 3-bedroom houses near Cal Poly go for right now, and how fast they go)
-## Next steps
-(2-3 concrete things to do this week: who to call first and what to ask)
-
-Then, at the very end, a JSON block for the dashboard (every place in Best matches and Close, but; real data only):
-```json
-{{"listings": [{{"address": "678 E Foothill Blvd", "beds": 3, "baths": 2, "rent": 4200, "lease_start": "2027-07-09",
-  "distance": "about 1.5 mi, 10 min bike", "who": "California West", "phone": "(805) 543-9119",
-  "email": "slo@california-west.com", "link": "https://...", "why": "one line: why it's good, or the catch",
-  "fit": "best", "showing": "2026-12-02T14:00"}}]}}
-```
-(fit is "best" or "close"; rent is the monthly total as a number; showing is the next posted showing as local
-date-time, or "" if none; phone/email "" if not found)"""
-    return RunConfig(project=ASK, prompt=prompt, model="sonnet", max_turns=40, profile="ask",
-                     token_budget=600_000, use_brain=False)
-
-
-def _take_listings(report: str) -> str:
-    """Pull the JSON listings out of a house report into houses.json; return the report without them."""
-    from . import houses
-    blocks = list(re.finditer(r"```json\s*(\{.*?\})\s*```", report, re.S))
-    if not blocks:
-        return report
-    try:
-        houses.merge(json.loads(blocks[-1].group(1)).get("listings", []))
-    except (json.JSONDecodeError, AttributeError):
-        return report
-    return (report[:blocks[-1].start()] + report[blocks[-1].end():]).strip()
-
-
 # ---------- saving their reports to the brain ----------
 
 def _slug(text: str) -> str:
@@ -335,9 +134,6 @@ def save(meta: dict) -> str | None:
     elif prompt.startswith(APP_MARK):
         title = result.splitlines()[0].lstrip("# ").replace("Application ·", "").strip()
         folder, name = BRAIN_DIR / "applications", f"{date.today().isoformat()}-{_slug(title)}"
-    elif prompt.startswith(HOUSE_MARK):
-        folder, name = BRAIN_DIR / "housing", f"{date.today().isoformat()}-search"
-        result = _take_listings(result)
     else:
         return None
     folder.mkdir(parents=True, exist_ok=True)
@@ -355,8 +151,6 @@ AGENTS = [
      "what": "Reads a project's latest changes and lists likely bugs before your users find them. Read-only."},
     {"id": "application", "name": "Application helper", "model": "Sonnet", "needs": "posting",
      "what": "Paste a job posting, a link or a screenshot: résumé bullets, a cover letter and interview prep from your real projects."},
-    {"id": "house_hunter", "name": "House hunter", "model": "Sonnet", "needs": "wishlist",
-     "what": "Every Saturday: checks Cal West (listings + this week's showings), Craigslist, Zillow and other SLO managers for houses that match your wishlist. Gives you a phone number for each, since calling beats messaging."},
     {"id": "showcase", "name": "Showcase", "model": "Sonnet", "needs": None,
      "what": "Drafts LinkedIn posts, LinkedIn entries, résumé bullets and website text about what you've built. Never posts for you."},
     {"id": "code_change", "name": "Code changer", "model": "Sonnet", "needs": "project+task",
@@ -416,15 +210,6 @@ def cards(manager) -> list[dict]:
         elif i == "application":
             c["last"] = _last_run(lambda m: str(m.get("prompt", "")).startswith(APP_MARK))
             c["reports"] = _reports("applications")
-        elif i == "house_hunter":
-            c["last"] = _last_run(lambda m: str(m.get("prompt", "")).startswith(HOUSE_MARK))
-            c["reports"] = _reports("housing", "-search")
-            from . import houses
-            c["waiting"] = len([h for h in houses.listing() if h.get("status") == "new"])
-            c["waiting_label"] = "new places to look at"
-            h = sched["house_hunter"]
-            c["schedule"] = f"Every {h['day'].capitalize()} at {h['time']}" if h["on"] else "Off"
-            c["wishlist"] = wishlist()
         elif i == "later":
             c["waiting"] = len([x for x in endweek.items() if x.get("status") == "queued"])
             c["waiting_label"] = "jobs saved"
@@ -453,7 +238,7 @@ CUSTOM_MARK = "Agent: "
 ABILITIES = {"read": "Read a project's code", "web": "Search the web", "edit": "Change a project's code (you approve)"}
 MODELS = {"haiku": "Haiku", "sonnet": "Sonnet", "opus": "Opus"}
 # Built-in agents whose prompt can take your extra instructions (the others hand off to their own pages).
-EXTRA_OK = {"bug_hunter", "application", "house_hunter"}
+EXTRA_OK = {"bug_hunter", "application"}
 
 
 def _read_json(path, default):

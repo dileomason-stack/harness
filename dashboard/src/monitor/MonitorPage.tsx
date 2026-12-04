@@ -13,7 +13,7 @@ import { WelcomePanel } from './WelcomePanel'
 import { timeAgo } from '../format'
 import type { Graph, LogEntry, Overview, ProjectRow } from './types'
 
-interface AgentCard { id: string; name: string; what: string; needs: null | 'project' | 'project+task' | 'posting' | 'wishlist'; wishlist?: string; waiting: number; running: boolean }
+interface AgentCard { id: string; name: string; what: string; needs: null | 'project' | 'project+task' | 'posting'; waiting: number; running: boolean }
 
 const get = <T,>(path: string) => () => fetch(path).then((r) => r.json() as Promise<T>)
 
@@ -97,7 +97,7 @@ export function MonitorPage({ onNavigate }: { onNavigate: (p: Page) => void }) {
       store('agentOpen', a.id); onNavigate('agents'); return
     }
     setPickFor(null)
-    const res = await postJSON(`/api/agents/${a.id}/run`, { project, text: a.needs === 'wishlist' ? (a.wishlist ?? '') : '' })
+    const res = await postJSON(`/api/agents/${a.id}/run`, { project, text: '' })
     const d = await res.json().catch(() => ({}))
     flash(res.ok ? `${a.name} started${project ? ` on ${project}` : ''}. Results land on the Agents page.` : (d.detail ?? "Couldn't start it."))
     refreshAgents()

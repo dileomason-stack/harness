@@ -112,7 +112,7 @@ def _actor(meta: dict, titles: dict[str, str]) -> tuple[str, str, str]:
     return meta["run_id"], (prompt[:40] or f"agent · {meta['project']}"), "agent"
 
 
-AGENT_ROLE = [("Bug hunt for ", "bug hunt"), ("Application help: ", "job help"), ("House hunt: ", "house hunt"),
+AGENT_ROLE = [("Bug hunt for ", "bug hunt"), ("Application help: ", "job help"),
               ("Release check for ", "release check"), ("Review this code change", "review"), ("Fix these bugs", "fix")]
 _names_cache: tuple[float, dict[str, str]] = (0.0, {})
 
@@ -359,8 +359,6 @@ def overview(manager: RunManager) -> dict:
         needs.append({"level": "info", "title": "NOT POSTED YET", "subject": n["project"],
                       "detail": f"{n['commits']} commits lately and nothing on LinkedIn · Showcase can draft it",
                       "ts": (now - timedelta(days=1)).isoformat(timespec="seconds"), "showcase": n["project"]})
-    from . import houses  # here to avoid a circular import
-    needs.extend(houses.needs())
     if manager.active_count() >= 2:
         needs.append({"level": "warn", "title": "AT LIMIT", "subject": "2 / 2 harness agents running",
                       "detail": "new launches wait until one finishes", "ts": now.isoformat(timespec="seconds")})

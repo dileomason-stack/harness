@@ -4,7 +4,6 @@
     as the Mac wakes up that day. It won't run twice in one day (a review you started by hand counts).
   - Brain gardener: once a week (default Sunday 9:00 AM). If that time was missed, it runs at the next
     chance, as long as it hasn't run since.
-  - House hunter: once a week (default Saturday 10:00 AM, after Cal West posts the week's showings on Friday).
 All of them are skipped while your 5-hour plan window is nearly used up (they try again later).
 Also once a day: a backup of the brain, chats and drafts to iCloud Drive (harness/backup.py, no AI).
 Settings live in workspace/settings.json under "schedule"; change them from the dashboard or the API.
@@ -22,9 +21,7 @@ from .runner import list_runs
 
 SETTINGS = HARNESS_ROOT / "workspace" / "settings.json"
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-DEFAULTS = {"gardener": {"on": True, "day": "sun", "time": "09:00"},
-            # Cal West posts the coming week's showings on Fridays: check Saturday morning.
-            "house_hunter": {"on": True, "day": "sat", "time": "10:00"}}
+DEFAULTS = {"gardener": {"on": True, "day": "sun", "time": "09:00"}}
 
 
 def _weekly_jobs() -> dict:
@@ -32,7 +29,6 @@ def _weekly_jobs() -> dict:
     from . import agents  # (agents imports this module)
     return {
         "gardener": (lambda m: m.get("project") == gardener.GARDENER.name, gardener.config),
-        "house_hunter": (lambda m: str(m.get("prompt", "")).startswith(agents.HOUSE_MARK), agents.house_config),
     }
 SKIP_IF_5H_USED = 0.9
 
@@ -130,11 +126,6 @@ def keep_running(manager, every: float = 60) -> None:
                 from . import inbox, recap
                 recap.on_tick()  # "where was I?" after the Mac wakes up
                 threading.Thread(target=inbox.check, daemon=True).start()  # thoughts from your phone
-            except Exception:
-                pass
-            try:
-                from . import notify
-                notify.house_reminders()  # a ping 2 hours before a showing you're going to
             except Exception:
                 pass
             try:

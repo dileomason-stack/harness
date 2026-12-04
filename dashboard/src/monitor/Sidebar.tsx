@@ -1,17 +1,15 @@
 // The left sidebar (Orca-style): one place to jump between tabs. Each chat has a stick figure:
 // running = Claude is working, jumping + waving = it finished and you haven't looked yet.
-import { Bot, Brain, House, LayoutGrid, MessageSquare, Network, PanelLeftClose, PanelLeftOpen, SquareTerminal, X } from 'lucide-react'
+import { Bot, Brain, LayoutGrid, MessageSquare, Network, PanelLeftClose, PanelLeftOpen, SquareTerminal, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { usePolling } from '../api'
 import { liveTabs, LOCAL, LONG, selectTab, state, TIRED, useGrid, useSelectedTab, type Tab as Chat } from './codeTabs'
 import { StickFigure, type FigureMode } from './StickFigure'
 import type { Page, Tab } from './TopBar'
-import type { Overview } from './types'
 
 const ITEMS: { id: Tab; label: string; icon: typeof Brain }[] = [
   { id: 'map', label: 'Map', icon: Network },
   { id: 'code', label: 'Code', icon: SquareTerminal },
-  { id: 'houses', label: 'Houses', icon: House },
   { id: 'ask', label: 'Ask', icon: MessageSquare },
   { id: 'agents', label: 'Agents', icon: Bot },
   { id: 'brain', label: 'Brain', icon: Brain },
@@ -75,7 +73,6 @@ function useSlim(): [boolean, () => void] {
 export function Sidebar({ view, onNavigate }: { view: Page; onNavigate: (p: Page) => void }) {
   const [slim, toggleSlim] = useSlim()
   const grid = useGrid()
-  const [overview] = usePolling(() => fetch('/api/monitor/overview').then((r) => r.json() as Promise<Overview>), 5000)
   const [chats, refreshChats] = usePolling(() => (LOCAL ? fetch('/api/tabs').then((r) => r.json() as Promise<Chat[]>) : Promise.resolve([] as Chat[])), 2000)
   const { list, names } = liveTabs(chats)
   const selected = useSelectedTab()
@@ -93,11 +90,7 @@ export function Sidebar({ view, onNavigate }: { view: Page; onNavigate: (p: Page
     await fetch(`/api/tabs/${c.id}`, { method: 'DELETE' }).catch(() => {})
     refreshChats()
   }
-  const needs = overview?.needs_you ?? []
-  const houses = needs.filter((n) => /house/i.test(n.title)).length
-    const badge: Partial<Record<Tab, { n?: number }>> = {
-    houses: { n: houses || undefined },
-  }
+  const badge: Partial<Record<Tab, { n?: number }>> = {}
   return (
     <aside className={`monitor flex shrink-0 flex-col border-r border-line bg-void py-3 transition-[width] duration-150 ${slim ? 'w-[52px]' : 'w-[188px]'}`}>
       <div className={`mb-4 flex items-center gap-2 ${slim ? 'flex-col px-0' : 'px-4'}`}>

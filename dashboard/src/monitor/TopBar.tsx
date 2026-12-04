@@ -5,7 +5,7 @@ import { CommandBar } from './CommandBar'
 
 // The 4 tabs, plus 'map' (the 3D view, opened from Home). The old page names still work as links:
 // they open the matching agent on the Agents tab (see App.tsx).
-export type Tab = 'map' | 'home' | 'houses' | 'code' | 'ask' | 'agents' | 'brain'
+export type Tab = 'map' | 'home' | 'code' | 'ask' | 'agents' | 'brain'
 export type Page = Tab | 'monitor' | 'changes' | 'queue' | 'showcase' | 'history'
 
 /** Open one agent on the Agents tab (works from any page). */

@@ -7,14 +7,13 @@ import { Markdown } from '../components/bits'
 import { timeAgo } from '../format'
 import { ChangesPage } from './ChangesPage'
 import { QueuePage } from './QueuePage'
-import { HousesView } from './HousesView'
 import { ScheduleLine } from './ScheduleLine'
 import { ShowcasePage } from './ShowcasePage'
 import { TopBar, type Page } from './TopBar'
 
 interface Report { path: string; title: string; at: string }
 interface Card {
-  id: string; name: string; what: string; model: string; needs: null | 'project' | 'project+task' | 'posting' | 'wishlist'; wishlist?: string
+  id: string; name: string; what: string; model: string; needs: null | 'project' | 'project+task' | 'posting'
   schedule: string; next?: string; waiting: number; waiting_label: string; reports: Report[]
   last: { run_id: string; status: string; at: string; project: string } | null; running: boolean
   custom?: boolean; instructions?: string; can?: 'read' | 'web' | 'edit'; model_id?: string  // agents you made
@@ -75,7 +74,7 @@ function ProjectPicker({ value, onChange }: { value: string; onChange: (p: strin
 
 function RunForm({ card, onStarted }: { card: Card; onStarted: () => void }) {
   const [project, setProject] = useState('')
-  const [text, setText] = useState(card.wishlist ?? '')
+  const [text, setText] = useState('')
   const [files, setFiles] = useState<{ path: string; name: string }[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -95,7 +94,7 @@ function RunForm({ card, onStarted }: { card: Card; onStarted: () => void }) {
     const body = await res.json().catch(() => ({}))
     setBusy(false)
     if (!res.ok) { setError(body.detail ?? 'Could not start it.'); return }
-    if (card.needs !== 'wishlist') setText('')
+    setText('')
     setFiles([]); onStarted()
   }
 
@@ -117,7 +116,7 @@ function RunForm({ card, onStarted }: { card: Card; onStarted: () => void }) {
       </div>
     )
   }
-  const label = card.id === 'showcase' ? 'Find things worth posting' : card.id === 'house_hunter' ? 'Search listings' : 'Run'
+  const label = card.id === 'showcase' ? 'Find things worth posting' : 'Run'
   if (!card.needs) {  // nothing to fill in: just the button
     return (
       <div className="flex items-center gap-3">
@@ -147,13 +146,6 @@ function RunForm({ card, onStarted }: { card: Card; onStarted: () => void }) {
               ))}
             </div>
           )}
-        </>
-      )}
-      {card.needs === 'wishlist' && (
-        <>
-          <p className="mb-1.5 text-[12px] text-dim">Your wishlist. Edit it any time; it's remembered for next search.</p>
-          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={7}
-            className="mb-2 w-full resize-y rounded-lg border border-line bg-black/40 px-3 py-2 text-[13px] text-bright outline-none placeholder:text-dim/70 focus:border-cyan/50" />
         </>
       )}
       {card.needs === 'project+task' && (
@@ -242,23 +234,6 @@ function EveryRun() {
           )}
         </div>
       ))}
-    </div>
-  )
-}
-
-function HouseHunter({ reports, empty }: { reports: Report[]; empty: string }) {
-  const [view, setView] = useState<'houses' | 'reports'>('houses')
-  return (
-    <div className="flex h-full flex-col">
-      <div className="mb-3 flex shrink-0 gap-1.5">
-        {(['houses', 'reports'] as const).map((v) => (
-          <button key={v} onClick={() => setView(v)}
-            className={`rounded-lg px-3 py-1.5 text-[13px] ${view === v ? 'bg-white/[0.07] text-bright' : 'text-dim hover:text-bright'}`}>
-            {v === 'houses' ? 'Houses' : 'Full reports'}
-          </button>
-        ))}
-      </div>
-      {view === 'houses' ? <div className="pb-6"><HousesView /></div> : <div className="min-h-0 flex-1"><Reports reports={reports} empty={empty} /></div>}
     </div>
   )
 }
@@ -387,7 +362,6 @@ function Detail({ card, refresh, onNavigate, onDeleted }: { card: Card; refresh:
   const empty = {
     release_check: 'No release checks yet. Pick a project and run one before your next App Store update.',
     bug_hunter: 'No bug hunts yet. Pick a project and run one.', application: 'No applications yet. Paste a posting above.',
-    house_hunter: 'No searches yet. Check your wishlist above and press Search listings.',
   }[card.id] ?? ''
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -404,14 +378,8 @@ function Detail({ card, refresh, onNavigate, onDeleted }: { card: Card; refresh:
         </div>
         <p className="mt-1 max-w-[720px] text-[13.5px] text-dim">{card.what}</p>
         {card.id === 'gardener' && <div className="mt-1"><ScheduleLine job="gardener" /></div>}
-        {card.id === 'house_hunter' && <div className="mt-1"><ScheduleLine job="house_hunter" /></div>}
       </header>
-      {card.id === 'house_hunter' ? (
-        <details className="mb-4 shrink-0 rounded-xl border border-line bg-panel/40 px-3 py-2 [&[open]]:pb-3">
-          <summary className="cursor-pointer text-[13px] text-dim hover:text-bright">Your wishlist, or search right now</summary>
-          <div className="mt-2"><RunForm key={card.id} card={card} onStarted={refresh} /></div>
-        </details>
-      ) : <div className="mb-4 shrink-0"><RunForm key={card.id} card={card} onStarted={refresh} /></div>}
+      <div className="mb-4 shrink-0"><RunForm key={card.id} card={card} onStarted={refresh} /></div>
       {card.extra !== undefined && <ExtraInstructions key={card.id} card={card} onSaved={refresh} />}
       {card.running && (
         <p className="mb-4 flex shrink-0 items-center gap-2 text-[13px] text-cyan"><Loader2 className="size-4 animate-spin" />Working on it. The result shows up below when it's done.</p>
@@ -424,7 +392,6 @@ function Detail({ card, refresh, onNavigate, onDeleted }: { card: Card; refresh:
               {card.waiting > 0 && <button onClick={() => onNavigate('brain')} className="mt-3 rounded-lg border border-cyan/40 px-3 py-1.5 text-[13px] text-cyan hover:bg-cyan/10">Review them in Brain</button>}
             </div>
           ) : card.custom ? <LatestResult runId={card.last?.run_id} />
-          : card.id === 'house_hunter' ? <HouseHunter reports={card.reports} empty={empty} />
           : <Reports key={card.id} reports={card.reports} empty={empty} />}
       </div>
     </div>
