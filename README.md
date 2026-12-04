@@ -18,6 +18,10 @@ Everything runs on your own Claude login through the official Claude Code CLI (`
 |---|---|
 | ![Brain page](docs/images/brain.jpg) | ![Agents page](docs/images/agents.jpg) |
 
+**Code:** run several Claude Code chats at once, side by side in a grid.
+
+![Four Claude Code chats running at once in a grid](docs/images/code-grid.jpg)
+
 <sub>Screenshots use made-up demo projects and notes.</sub>
 
 ---
