@@ -1,6 +1,6 @@
 // The left sidebar (Orca-style): one place to jump between tabs. Each chat has a stick figure:
 // running = Claude is working, jumping + waving = it finished and you haven't looked yet.
-import { Bot, Brain, House, LayoutGrid, MessageSquare, Network, SquareTerminal } from 'lucide-react'
+import { Bot, Brain, House, LayoutGrid, MessageSquare, Network, SquareTerminal, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { usePolling } from '../api'
 import { liveTabs, LOCAL, LONG, selectTab, state, TIRED, useSelectedTab, type Tab as Chat } from './codeTabs'
@@ -51,7 +51,7 @@ const TAB_OF: Partial<Record<Page, Tab>> = { monitor: 'home' }
 
 export function Sidebar({ view, onNavigate }: { view: Page; onNavigate: (p: Page) => void }) {
   const [overview] = usePolling(() => fetch('/api/monitor/overview').then((r) => r.json() as Promise<Overview>), 5000)
-  const [chats] = usePolling(() => (LOCAL ? fetch('/api/tabs').then((r) => r.json() as Promise<Chat[]>) : Promise.resolve([] as Chat[])), 2000)
+  const [chats, refreshChats] = usePolling(() => (LOCAL ? fetch('/api/tabs').then((r) => r.json() as Promise<Chat[]>) : Promise.resolve([] as Chat[])), 2000)
   const { list, names } = liveTabs(chats)
   const selected = useSelectedTab()
   const open = selected && list.some((c) => c.id === selected) ? selected : list[list.length - 1]?.id
@@ -60,6 +60,14 @@ export function Sidebar({ view, onNavigate }: { view: Page; onNavigate: (p: Page
   // A count in the browser tab's title, like Gmail's "(2)", when chats want permission or have finished. No sound, no Mac alerts.
   const waiting = list.filter((c) => c.asking || review.includes(c.id)).length
   useEffect(() => { document.title = waiting ? `(${waiting}) Harness` : 'Harness' }, [waiting])
+  // The X on a chat closes it. A chat that's still working needs a second click, so a stray click can't stop it.
+  const [confirming, setConfirming] = useState<string | null>(null)
+  async function closeChat(c: Chat) {
+    if (c.status === 'working' && confirming !== c.id) { setConfirming(c.id); setTimeout(() => setConfirming((x) => (x === c.id ? null : x)), 3000); return }
+    setConfirming(null)
+    await fetch(`/api/tabs/${c.id}`, { method: 'DELETE' }).catch(() => {})
+    refreshChats()
+  }
   const needs = overview?.needs_you ?? []
   const houses = needs.filter((n) => /house/i.test(n.title)).length
     const badge: Partial<Record<Tab, { n?: number }>> = {
@@ -86,13 +94,21 @@ export function Sidebar({ view, onNavigate }: { view: Page; onNavigate: (p: Page
             </button>
               {id === 'code' && list.map((c) => {
                 const f = figure(c, review.includes(c.id))
+                const asking = confirming === c.id
                 return (
-                  <button key={c.id} onClick={() => { selectTab(c.id); onNavigate('code') }} title={f.tip}
-                    className={`ml-5 flex items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-[12.5px] transition ${
+                  <div key={c.id} className="group relative ml-5">
+                  <button onClick={() => { selectTab(c.id); onNavigate('code') }} title={f.tip}
+                    className={`flex w-full items-center gap-2.5 rounded-md py-1 pl-2.5 pr-6 text-left text-[12.5px] transition ${
                       active === 'code' && open === c.id ? 'bg-white/[0.07] text-bright' : 'text-dim hover:bg-white/5 hover:text-bright'}`}>
                     <StickFigure mode={f.mode} color={f.color} tired={f.mode === 'run' && c.context >= TIRED} />
                     <span className="truncate">{names[c.id]}</span>
                   </button>
+                  <button onClick={() => closeChat(c)} title={asking ? 'Still working: click again to close' : 'Close this chat'}
+                    className={`absolute right-1 top-1/2 -translate-y-1/2 rounded p-0.5 transition hover:text-[#ff6b6b] ${
+                      asking ? 'block text-[#ff6b6b]' : 'hidden text-dim group-hover:block'}`}>
+                    <X className="size-3.5" />
+                  </button>
+                  </div>
                 )
               })}
             </div>
