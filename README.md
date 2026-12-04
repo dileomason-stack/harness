@@ -152,3 +152,7 @@ Every run is logged in `runs/<run-id>/`: `meta.json` holds the settings and resu
 - Your `brain/`, run logs, chats, and settings are in `.gitignore`. They stay on your Mac.
 - The dashboard listens only on `127.0.0.1`.
 - Agents can't publish or send anything on their own. Edits to existing brain notes wait for your approval, and bug fixes merge only after tests pass and a reviewer agent signs off.
+
+## License
+
+MIT. Use it, change it, build your own.

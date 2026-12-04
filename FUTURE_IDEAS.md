@@ -8,6 +8,6 @@
 - "Lean mode": short custom system prompt instead of Claude Code's default (saves ~3–6k tokens per turn); test answer quality first.
 - File uploads in Ask (PDFs, slides, images for school readings) — planned Fri Nov 27 with Gemini (long documents)
 - Import claude.ai chat history (Settings → data export) into brain/chats/ so past claude.ai chats are searchable
-- Rust branch (after the Python version is finished, per Carlos's suggestion): on a `rust` git branch, rebuild the backend in Rust with the SAME /api endpoints so the React + TypeScript dashboard works unchanged. Start with the Claude Code session-log reader (sessions.py + usage.py, ~1 GB of logs) and measure before/after speed and memory; then the server; agent runs keep calling `claude -p`.
-- Monitor "focus mode" (Carlos: "too much info displayed"): default to 3D brain + Needs you + daily review Top 3; everything else behind a Details toggle.
+- Rust branch (after the Python version is finished, per my mentor's suggestion): on a `rust` git branch, rebuild the backend in Rust with the SAME /api endpoints so the React + TypeScript dashboard works unchanged. Start with the Claude Code session-log reader (sessions.py + usage.py, ~1 GB of logs) and measure before/after speed and memory; then the server; agent runs keep calling `claude -p`.
+- Monitor "focus mode" (my mentor: "too much info displayed"): default to 3D brain + Needs you + daily review Top 3; everything else behind a Details toggle.
 - Muse Spark (Meta Model API, OpenAI-compatible, $20 free credits then paid, US public preview since Jul 2026) as another non-private provider. Grok's API has no free tier any more; the free Grok/Meta AI apps can't be automated within their terms.
