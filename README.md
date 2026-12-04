@@ -1,5 +1,7 @@
 # Harness
 
+![The Harness map: every project, note and agent session as a live 3D network](docs/images/map.jpg)
+
 A local control center for coding with AI agents. It runs on your Mac and lets you:
 
 - **Launch Claude Code agents** into any of your projects, watch each step live, and stop them
@@ -11,6 +13,12 @@ A local control center for coding with AI agents. It runs on your Mac and lets y
 Everything runs on your own Claude login through the official Claude Code CLI (`claude -p`). There is no API key and no extra cost beyond your Claude plan. The dashboard only listens on `127.0.0.1`, so nothing outside your Mac can reach it.
 
 > I'm a business student who builds software by building real projects. I made this to run my own work (an iOS app, a website, school projects), and I'm sharing it so you can build your own.
+
+| The brain: notes every agent reads | Agents you can launch in one click |
+|---|---|
+| ![Brain page](docs/images/brain.jpg) | ![Agents page](docs/images/agents.jpg) |
+
+<sub>Screenshots use made-up demo projects and notes.</sub>
 
 ---
 
